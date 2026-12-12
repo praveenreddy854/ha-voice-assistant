@@ -51,7 +51,7 @@ export async function createRealtimeAdapter(modelOverride?: string): Promise<Age
   ]);
   return createRealtimeAdapterWithLoop(modelOverride || AI_MODEL_ADVANCED || "", options => createAgentLoop({
     ...options,
-    resourceName: AI_MODEL_ADVANCED_RESOURCE_NAME,
+    resourceName: modelOverride ? undefined : AI_MODEL_ADVANCED_RESOURCE_NAME,
     reasoningEffort: modelOverride ? undefined : AI_MODEL_ADVANCED_REASONING_EFFORT,
   }));
 }

@@ -57,7 +57,7 @@ export async function createScheduledTaskAdapter(modelOverride?: string): Promis
         evidence: environment.evidence, context: scenario.context, expectations: scenario.expectations,
       }, signal, async telemetry => {
         const result = await runOfflineAgentLoop({
-          createLoop: createAgentLoop, systemPrompt, tools, model, reasoningEffort, resourceName: AI_MODEL_ADVANCED_RESOURCE_NAME, telemetry,
+          createLoop: createAgentLoop, systemPrompt, tools, model, reasoningEffort, resourceName: modelOverride ? undefined : AI_MODEL_ADVANCED_RESOURCE_NAME, telemetry,
           maxIterations: constants.SCHEDULED_TASK_AGENT_MAX_ITERATIONS, initialMessage, signal, requireInputSchemas: true,
           record: item => environment.record(item),
           async executeTool(name, args) {

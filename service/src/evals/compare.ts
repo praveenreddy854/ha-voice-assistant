@@ -79,7 +79,7 @@ if (require.main === module) {
     const judgeModel = process.env.OFFLINE_EVAL_JUDGE_MODEL || config.DEFAULT_EVAL_MODEL;
     if (!judgeModel) throw new Error("Configure OFFLINE_EVAL_JUDGE_MODEL or AI_MODEL_ADVANCED");
     const { evalModelHosts } = await import("./modelHosts");
-    const hosts = evalModelHosts([judgeModel], registration.id);
+    const hosts = evalModelHosts([judgeModel, baselineModel, candidateModel]);
     (await import("./network")).installNetworkBoundary(hosts);
     const { createLlmJudge, GRADER_VERSION } = await import("./judge");
     const controller = new AbortController();

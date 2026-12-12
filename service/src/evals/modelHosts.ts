@@ -1,10 +1,11 @@
 import { azureResource } from "../azureResource";
-import { AI_MODEL_ADVANCED_RESOURCE_NAME } from "../config";
 import { parseModelSettings } from "../modelSettings";
 
-// Restrict each worker to its judges and, for simulations, the selected adapter.
-export function evalModelHosts(judges: string[], agentId?: string): string[] {
-  const resources = judges.map(model => parseModelSettings(model)?.resourceName);
-  if (agentId) resources.push(AI_MODEL_ADVANCED_RESOURCE_NAME);
-  return resources.map(resource => `${azureResource(resource).resourceName}.openai.azure.com`);
+// Resolve only the selected judges and simulated deployments. Plain names use the default resource.
+export function evalModelHosts(models: (string | undefined)[]): string[] {
+  const hosts = models.map(model => {
+    const { resourceName } = azureResource(parseModelSettings(model)?.resourceName);
+    return `${resourceName}.openai.azure.com`;
+  });
+  return [...new Set(hosts)];
 }

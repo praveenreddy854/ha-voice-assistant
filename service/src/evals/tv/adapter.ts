@@ -39,7 +39,7 @@ export async function createTvAdapter(modelOverride?: string): Promise<AgentAdap
       }, signal, async telemetry => {
         telemetry.virtualDeviceTimeMs = 0;
         const { finalResponse, stoppedAtIterationLimit: stopped } = await runOfflineAgentLoop({
-          createLoop: createAgentLoop, systemPrompt, tools, model, reasoningEffort, resourceName: AI_MODEL_ADVANCED_RESOURCE_NAME, maxIterations: cap, initialMessage, signal, telemetry,
+          createLoop: createAgentLoop, systemPrompt, tools, model, reasoningEffort, resourceName: modelOverride ? undefined : AI_MODEL_ADVANCED_RESOURCE_NAME, maxIterations: cap, initialMessage, signal, telemetry,
           oneToolPerTurn: true,
           record: item => environment.record(item),
           async executeTool(name, args) {

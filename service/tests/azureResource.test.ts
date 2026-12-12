@@ -61,7 +61,12 @@ test("same deployment on different resources uses separate SDK hosts and credent
 test("eval workers allow only their configured model hosts", async () => {
   const { evalModelHosts } = await import("../src/evals/modelHosts");
   const { networkAllowed } = await import("../src/evals/network");
-  const hosts = evalModelHosts(['{"model":"judge","resourceName":"judge-east"}'], "realtime");
+  const judge = '{"model":"judge","resourceName":"judge-east"}';
+  const config = await import("../src/config");
+  const hosts = evalModelHosts([judge, config.DEFAULT_EVAL_MODEL]);
+  assert.deepEqual(evalModelHosts([judge, "baseline", "candidate"]), [
+    "judge-east.openai.azure.com", "test-resource.openai.azure.com",
+  ]);
   const allowed = (name: string) => networkAllowed(new URL(`https://${name}.openai.azure.com/openai/v1/responses`), "POST", {}, hosts);
   assert.ok(allowed("judge-east") && allowed("mini-east"));
   assert.ok(!allowed("test-resource") && !allowed("voice-east"));

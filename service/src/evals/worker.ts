@@ -44,7 +44,9 @@ export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<
     const judgeModel = process.env.OFFLINE_EVAL_JUDGE_MODEL || config.DEFAULT_EVAL_MODEL;
     if (!judgeModel) throw new Error("Configure OFFLINE_EVAL_JUDGE_MODEL or AI_MODEL_ADVANCED");
     const { evalModelHosts } = await import("./modelHosts");
-    const hosts = evalModelHosts([judgeModel], job.mode === "simulated" ? registration.id : undefined);
+    const models: (string | undefined)[] = [judgeModel];
+    if (job.mode === "simulated") models.push(job.model || config.DEFAULT_EVAL_MODEL);
+    const hosts = evalModelHosts(models);
     installNetworkBoundary(hosts, job.mode === "recorded" && registration.id === "tv" && config.AZURE_COSMOS_ENDPOINT ? new URL(config.AZURE_COSMOS_ENDPOINT).hostname : undefined);
     const [{ createLlmJudge, GRADER_VERSION }, { EvalRunner }, { calibrateJudge }] = await Promise.all([
       import("./judge"), import("./runner"), import("./references"),
