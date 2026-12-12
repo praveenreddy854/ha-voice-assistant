@@ -44,6 +44,11 @@ export function parseModelSettings(value: string | undefined, setting = "model")
   return settings.data;
 }
 
+/** Stable eval identity. Only include non-secret settings from the actual request. */
+export function modelIdentity({ model, resourceName, reasoningEffort }: ModelSettings): string {
+  return resourceName || reasoningEffort ? JSON.stringify({ model, resourceName, reasoningEffort }) : model;
+}
+
 export function reasoningSettings(reasoningEffort?: ReasoningEffort) {
   // Azure deployment aliases may hide the model family from the SDK. An explicit
   // effort must reach the deployment even when its name is not recognized.

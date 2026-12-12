@@ -25,7 +25,7 @@ import type {
 } from "ai";
 import type { z } from "zod";
 import { AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_RESOURCE_NAME, AI_MODEL_ADVANCED_REASONING_EFFORT } from "../../config";
-import { parseModelSettings, reasoningSettings, type ReasoningEffort } from "../../modelSettings";
+import { modelIdentity, parseModelSettings, reasoningSettings, type ReasoningEffort } from "../../modelSettings";
 import { azureProviderFor } from "../../ai";
 import { getRequestContext, withRequestContext } from "../../requestContext";
 import type { AgentPauseGate } from "./types";
@@ -86,6 +86,7 @@ export interface StepEvent {
   toolCalls: Array<{ toolName: string; toolCallId: string; args: unknown; error?: string }>;
   finishReason: string;
   requestModel: string;
+  modelSettingsId?: string;
   responseModel?: string;
   responseId?: string;
   provider: string;
@@ -381,6 +382,7 @@ export function createAgentLoop(
                 })),
                 finishReason: finishReason || "unknown",
                 requestModel: model ?? "unknown",
+                modelSettingsId: model && modelIdentity({ model, resourceName, reasoningEffort }),
                 responseModel: response.modelId || model || undefined,
                 responseId: response.id,
                 provider: "azure.ai.openai",

@@ -92,9 +92,10 @@ test("advanced agent defaults and explicit overrides survive tool steps and scre
       return toolResponse("complete_task", { success: true, message: "Done" }, "complete");
     });
     const events: string[] = [];
+    const identities: (string | undefined)[] = [];
     const loop = createAgentLoop({
       systemPrompt: "synthetic", model, reasoningEffort, maxIterations: 4,
-      onStepFinish: event => events.push(event.requestModel),
+      onStepFinish: event => { events.push(event.requestModel); identities.push(event.modelSettingsId); },
       tools: [
         { type: "function", function: { name: "navigate", parameters: { type: "object", properties: {} } }, execute: async () => "moved" },
         { type: "function", function: { name: "get_latest_screenshot", parameters: { type: "object", properties: {} } } },
@@ -109,6 +110,8 @@ test("advanced agent defaults and explicit overrides survive tool steps and scre
       assert.equal(request.reasoning?.effort, expected);
     }
     assert.deepEqual(events, ["shared-deployment", "shared-deployment", "shared-deployment"]);
+    const identity = expected ? JSON.stringify({ model: "shared-deployment", reasoningEffort: expected }) : "shared-deployment";
+    assert.deepEqual(identities, [identity, identity, identity]);
     loop.deleteSession(session.id);
   });
 });

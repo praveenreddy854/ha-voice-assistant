@@ -70,6 +70,7 @@ async function runVoiceRequest(
       timestamp: new Date().toISOString(),
       finishReason: event.finishReason,
       requestModel: event.requestModel,
+      modelSettingsId: event.modelSettingsId,
       responseModel: event.responseModel,
       responseId: event.responseId,
       provider: event.provider,

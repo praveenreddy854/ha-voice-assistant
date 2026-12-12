@@ -46,12 +46,8 @@ export function createRealtimeAdapterWithLoop(model: string, createLoop: (config
 export async function createRealtimeAdapter(modelOverride?: string): Promise<AgentAdapter> {
   // Load only the model loop after the worker's network boundary. Never import
   // the production voice wrapper: it retrieves and records live memory.
-  const [{ AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_RESOURCE_NAME, AI_MODEL_ADVANCED_REASONING_EFFORT }, { createAgentLoop }] = await Promise.all([
+  const [{ DEFAULT_EVAL_MODEL }, { createAgentLoop }] = await Promise.all([
     import("../../config"), import("../../agents/core/agentLoop"),
   ]);
-  return createRealtimeAdapterWithLoop(modelOverride || AI_MODEL_ADVANCED || "", options => createAgentLoop({
-    ...options,
-    resourceName: modelOverride ? undefined : AI_MODEL_ADVANCED_RESOURCE_NAME,
-    reasoningEffort: modelOverride ? undefined : AI_MODEL_ADVANCED_REASONING_EFFORT,
-  }));
+  return createRealtimeAdapterWithLoop(modelOverride || DEFAULT_EVAL_MODEL || "", createAgentLoop);
 }

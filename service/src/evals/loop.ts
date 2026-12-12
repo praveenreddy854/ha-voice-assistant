@@ -14,8 +14,6 @@ export interface OfflineLoopOptions {
   systemPrompt: string | (() => string);
   tools: ToolDefinition[];
   model: string;
-  resourceName?: string;
-  reasoningEffort?: AgentLoopConfig["reasoningEffort"];
   maxIterations: number;
   requireToolCall?: boolean;
   initialMessage: string;
@@ -82,8 +80,6 @@ export async function runOfflineAgentLoop(options: OfflineLoopOptions): Promise<
     systemPrompt: options.systemPrompt,
     tools,
     model: options.model,
-    resourceName: options.resourceName,
-    reasoningEffort: options.reasoningEffort,
     maxIterations: options.maxIterations,
     requireToolCall: options.requireToolCall,
     modelMiddleware: {

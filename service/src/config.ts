@@ -1,6 +1,6 @@
 import dotenv from "dotenv";
 import { registerLogSecret } from "./logSanitizer";
-import { parseModelSettings } from "./modelSettings";
+import { modelIdentity, parseModelSettings } from "./modelSettings";
 
 dotenv.config();
 
@@ -45,9 +45,7 @@ export const AI_MODEL_ADVANCED = advancedModel?.model;
 export const AI_MODEL_ADVANCED_RESOURCE_NAME = advancedModel?.resourceName;
 export const AI_MODEL_ADVANCED_REASONING_EFFORT = advancedModel?.reasoningEffort;
 // Keep evaluation cohorts distinct when the inherited resource or reasoning effort changes.
-export const DEFAULT_EVAL_MODEL = advancedModel?.resourceName || advancedModel?.reasoningEffort
-  ? JSON.stringify(advancedModel)
-  : AI_MODEL_ADVANCED;
+export const DEFAULT_EVAL_MODEL = advancedModel && modelIdentity(advancedModel);
 
 /** Device-command translation needs the same intent fidelity as voice reasoning. */
 const homeAssistantModel = parseModelSettings(process.env.AI_MODEL_HOME_ASSISTANT, "AI_MODEL_HOME_ASSISTANT") ?? advancedModel;
