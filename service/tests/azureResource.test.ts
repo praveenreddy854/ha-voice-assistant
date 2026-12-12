@@ -11,7 +11,7 @@ process.env.AI_MODEL_HOME_ASSISTANT = "shared";
 process.env.AI_MODEL_LIVE = '{"model":"voice","resourceName":"voice-east","apiKey":"inline-secret"}';
 process.env.AI_MODEL_REALTIME = '{"model":"rt","resourceName":"native-east"}';
 process.env.EMBEDDING_MODEL = '{"model":"vectors","resourceName":"vector-east"}';
-process.env.AZURE_OPENAI_API_KEY_MINI_EAST = "mini-secret";
+process.env.AZURE_OPENAI_API_KEY_MINI_EAST = "  mini-secret  ";
 
 test("inherited tiers keep routing while explicit names use the default", async () => {
   const config = await import("../src/config");
@@ -30,6 +30,7 @@ test("inherited tiers keep routing while explicit names use the default", async 
     assert.throws(() => parseModelSettings(JSON.stringify({ model: "voice", apiKey }), "AI_MODEL_LIVE"),
       (error: Error) => error.message.includes("AI_MODEL_LIVE") && !error.message.includes("inline-secret"));
   }
+  assert.equal(redactLogText("  mini-secret  "), "[REDACTED]");
   assert.equal(redactLogText("mini-secret"), "[REDACTED]");
   for (const resourceName of ["", "https://wrong", "invalid.net", "user@host", "a/b", "x?y"]) {
     assert.throws(() => parseModelSettings(JSON.stringify({ model: "shared", resourceName })));
