@@ -58,3 +58,17 @@ test("comparisons respect an active portal job and never start a parallel worker
   await assert.rejects(compareModels({ agentId: "tv", baselineModel: "baseline", candidateModel: "candidate" }, store,
     { createAdapter: async model => adapter(model, []), judge, judgeModel: "judge", graderVersion: "grader" }, new AbortController().signal), /Another eval job/);
 }));
+
+test("CLI comparisons distinguish resource and effort settings without accepting credentials", async () => fixture(async store => {
+  const calls: string[] = [];
+  const dependencies = { createAdapter: async (model: string) => adapter(model, calls), judge, judgeModel: "judge", graderVersion: "grader" };
+  const baselineModel = '{"model":"shared","resourceName":"east","reasoningEffort":"low"}';
+  const candidateModel = '{"model":"shared","resourceName":"west","reasoningEffort":"high"}';
+  const compare = (candidate: string) => compareModels({
+    agentId: "tv", baselineModel, candidateModel: candidate, scenarioIds: ["first"],
+  }, store, dependencies, new AbortController().signal);
+  await assert.rejects(compare('{"resourceName":"EAST","reasoningEffort":"low","model":"shared"}'), /distinct/);
+  await assert.rejects(compare('{"model":"shared","apiKey":"secret"}'), /evaluation model/);
+  assert.equal((await compare(candidateModel)).status, "completed");
+  assert.deepEqual(calls, [baselineModel + ":first", candidateModel + ":first"]);
+}));

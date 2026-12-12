@@ -1,3 +1,4 @@
+import { evalModelOverride } from "../modelSettings";
 import { randomUUID } from "node:crypto";
 import { EvalStore, digest, processIsRunning } from "./store";
 import { EvalRunner } from "./runner";
@@ -17,7 +18,8 @@ export interface ModelComparison {
 export async function compareModels(input: ComparisonInput, store: EvalStore, dependencies: {
   createAdapter(model: string): Promise<AgentAdapter>; judge: Judge; judgeModel: string; graderVersion: string;
 }, signal: AbortSignal): Promise<ModelComparison> {
-  if (input.baselineModel === input.candidateModel || ![input.baselineModel, input.candidateModel].every(model => /^[a-zA-Z0-9._-]+$/.test(model))) throw new Error("Choose two distinct valid model deployments");
+  input = { ...input, baselineModel: evalModelOverride(input.baselineModel), candidateModel: evalModelOverride(input.candidateModel) };
+  if (input.baselineModel === input.candidateModel) throw new Error("Choose two distinct valid model deployments");
   const repeats = input.repeats ?? 1;
   if (!Number.isInteger(repeats) || repeats < 1 || repeats > 5) throw new Error("Choose 1 to 5 repetitions");
   const releaseSubmission = await store.acquire("submission.lock");

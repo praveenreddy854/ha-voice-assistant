@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import { evalModelOverride } from "../modelSettings";
 import { randomUUID } from "node:crypto";
 import { EvalStore } from "./store";
 import { installNetworkBoundary } from "./network";
@@ -116,8 +117,8 @@ export function parseEvalArguments(args: string[]): Pick<EvalJob, "mode" | "agen
     else identifiers.push(arg);
   }
   const agentId = getEvalAgent(flags.get("--agent")).id;
-  const model = flags.get("--model");
-  if (model && (mode !== "simulated" || !/^[a-zA-Z0-9._-]+$/.test(model))) throw new Error("A valid --model deployment is supported only for simulations");
+  const model = flags.has("--model") ? evalModelOverride(flags.get("--model")!) : undefined;
+  if (model && mode !== "simulated") throw new Error("A valid --model deployment is supported only for simulations");
   if (mode === "calibrate" && identifiers.length) throw new Error("Judge calibration does not accept scenario or session IDs");
   if (mode === "recorded" && (!identifiers.length || identifiers.length > 100 || identifiers.some(id => !/^[a-zA-Z0-9_-]+$/.test(id)))) {
     throw new Error("Select 1 to 100 valid completed session IDs");

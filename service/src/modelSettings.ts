@@ -49,6 +49,14 @@ export function modelIdentity({ model, resourceName, reasoningEffort }: ModelSet
   return resourceName || reasoningEffort ? JSON.stringify({ model, resourceName, reasoningEffort }) : model;
 }
 
+/** Trusted CLI overrides may specify a resource. HTTP submissions remain deployment-only. */
+export function evalModelOverride(value: string): string {
+  const settings = parseModelSettings(value, "evaluation model");
+  if (!settings || !/^[a-zA-Z0-9._-]+$/.test(settings.model)) throw new Error("Invalid evaluation deployment");
+  if (settings.resourceName) settings.resourceName = settings.resourceName.toLowerCase();
+  return modelIdentity(settings);
+}
+
 export function reasoningSettings(reasoningEffort?: ReasoningEffort) {
   // Azure deployment aliases may hide the model family from the SDK. An explicit
   // effort must reach the deployment even when its name is not recognized.
