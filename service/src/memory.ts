@@ -1,14 +1,17 @@
 import { randomUUID } from "crypto";
 import { Container, CosmosClient, PartitionKeyKind } from "@azure/cosmos";
 import { embed } from "ai";
-import { azureProvider, generateCompletion } from "./ai";
+import { azureProviderFor, generateCompletion } from "./ai";
 import {
   AI_MODEL_MINI,
+  AI_MODEL_MINI_REASONING_EFFORT,
+  AI_MODEL_MINI_RESOURCE_NAME,
   AZURE_COSMOS_DATABASE,
   AZURE_COSMOS_ENDPOINT,
   AZURE_COSMOS_KEY,
   AZURE_COSMOS_MEMORY_CONTAINER,
   EMBEDDING_MODEL,
+  EMBEDDING_MODEL_RESOURCE_NAME,
   MEMORY_CONSOLIDATION_ENABLED,
   MEMORY_CONSOLIDATION_INTERVAL_MS,
   MEMORY_MIN_SIMILARITY,
@@ -379,7 +382,7 @@ function validMemoryType(value: unknown): MemoryType {
 async function generateEmbedding(text: string): Promise<number[]> {
   try {
     const { embedding } = await embed({
-      model: azureProvider.embeddingModel(EMBEDDING_MODEL),
+      model: azureProviderFor(EMBEDDING_MODEL_RESOURCE_NAME).embeddingModel(EMBEDDING_MODEL),
       value: text,
     });
     return embedding;
@@ -1011,6 +1014,8 @@ ${transcript}`;
 
   const raw = await generateCompletion({
     model,
+    reasoningEffort: AI_MODEL_MINI_REASONING_EFFORT,
+    resourceName: AI_MODEL_MINI_RESOURCE_NAME,
     messages: [{ role: "user", content: prompt }],
     maxTokens: 1200,
     temperature: 0,

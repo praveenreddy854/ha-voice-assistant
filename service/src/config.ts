@@ -1,4 +1,6 @@
 import dotenv from "dotenv";
+import { registerLogSecret } from "./logSanitizer";
+import { parseModelSettings } from "./modelSettings";
 
 dotenv.config();
 
@@ -26,25 +28,50 @@ export const AZURE_OPENAI_API_VERSION =
 // ============================================================================
 
 /** Nano: simple JSON extraction */
-export const AI_MODEL_NANO = process.env.AI_MODEL_NANO;
+const nanoModel = parseModelSettings(process.env.AI_MODEL_NANO, "AI_MODEL_NANO");
+export const AI_MODEL_NANO = nanoModel?.model;
+export const AI_MODEL_NANO_RESOURCE_NAME = nanoModel?.resourceName;
+export const AI_MODEL_NANO_REASONING_EFFORT = nanoModel?.reasoningEffort;
 
 /** Mini: HA commands, vision helpers */
-export const AI_MODEL_MINI = process.env.AI_MODEL_MINI ?? process.env.AI_MODEL_NANO;
+const miniModel = parseModelSettings(process.env.AI_MODEL_MINI, "AI_MODEL_MINI") ?? nanoModel;
+export const AI_MODEL_MINI = miniModel?.model;
+export const AI_MODEL_MINI_RESOURCE_NAME = miniModel?.resourceName;
+export const AI_MODEL_MINI_REASONING_EFFORT = miniModel?.reasoningEffort;
 
 /** Advanced: agent loops (TV agent, navigation, typing) */
-export const AI_MODEL_ADVANCED = process.env.AI_MODEL_ADVANCED ?? process.env.AI_MODEL_MINI;
+const advancedModel = parseModelSettings(process.env.AI_MODEL_ADVANCED, "AI_MODEL_ADVANCED") ?? miniModel;
+export const AI_MODEL_ADVANCED = advancedModel?.model;
+export const AI_MODEL_ADVANCED_RESOURCE_NAME = advancedModel?.resourceName;
+export const AI_MODEL_ADVANCED_REASONING_EFFORT = advancedModel?.reasoningEffort;
+// Preserve the deployment's resource when a judge inherits the advanced tier.
+export const DEFAULT_EVAL_MODEL = advancedModel?.resourceName ? JSON.stringify(advancedModel) : AI_MODEL_ADVANCED;
+
 /** Device-command translation needs the same intent fidelity as voice reasoning. */
-export const AI_MODEL_HOME_ASSISTANT = process.env.AI_MODEL_HOME_ASSISTANT ?? AI_MODEL_ADVANCED;
-export const EMBEDDING_MODEL =
-  process.env.EMBEDDING_MODEL ?? "text-embedding-ada-002";
+const homeAssistantModel = parseModelSettings(process.env.AI_MODEL_HOME_ASSISTANT, "AI_MODEL_HOME_ASSISTANT") ?? advancedModel;
+export const AI_MODEL_HOME_ASSISTANT = homeAssistantModel?.model;
+export const AI_MODEL_HOME_ASSISTANT_RESOURCE_NAME = homeAssistantModel?.resourceName;
+export const AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT = homeAssistantModel?.reasoningEffort;
+
+const embeddingModel = parseModelSettings(process.env.EMBEDDING_MODEL, "EMBEDDING_MODEL");
+export const EMBEDDING_MODEL = embeddingModel?.model ?? "text-embedding-ada-002";
+export const EMBEDDING_MODEL_RESOURCE_NAME = embeddingModel?.resourceName;
 
 /** GPT Live voice deployment; client delegation uses the existing AI SDK models. */
-export const AI_MODEL_LIVE = process.env.AI_MODEL_LIVE ?? "gpt-live-1";
+const liveModel = parseModelSettings(process.env.AI_MODEL_LIVE, "AI_MODEL_LIVE");
+export const AI_MODEL_LIVE = liveModel?.model ?? "gpt-live-1";
+export const AI_MODEL_LIVE_RESOURCE_NAME = liveModel?.resourceName;
+export const AI_MODEL_LIVE_API_KEY = liveModel?.apiKey;
+if (AI_MODEL_LIVE_API_KEY) registerLogSecret(AI_MODEL_LIVE_API_KEY);
 export const GPT_LIVE_VOICE = process.env.GPT_LIVE_VOICE ?? "marin";
 
 /** Legacy native Realtime evaluation settings; browser voice uses GPT Live. */
-export const AI_MODEL_REALTIME = process.env.AI_MODEL_REALTIME;
-export const AI_MODEL_TRANSCRIBE = process.env.AI_MODEL_TRANSCRIBE ?? "whisper-1";
+const realtimeModel = parseModelSettings(process.env.AI_MODEL_REALTIME, "AI_MODEL_REALTIME");
+export const AI_MODEL_REALTIME = realtimeModel?.model;
+export const AI_MODEL_REALTIME_RESOURCE_NAME = realtimeModel?.resourceName;
+const transcribeModel = parseModelSettings(process.env.AI_MODEL_TRANSCRIBE, "AI_MODEL_TRANSCRIBE");
+export const AI_MODEL_TRANSCRIBE = transcribeModel?.model ?? "whisper-1";
+export const AI_MODEL_TRANSCRIBE_RESOURCE_NAME = transcribeModel?.resourceName;
 export const AZURE_OPENAI_REALTIME_API_VERSION =
   process.env.AZURE_OPENAI_REALTIME_API_VERSION ?? "2025-04-01-preview";
 
