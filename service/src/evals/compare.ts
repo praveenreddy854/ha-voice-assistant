@@ -1,3 +1,4 @@
+import { evalModelOverride, modelIdentity, parseModelSettings } from "../modelSettings";
 import { randomUUID } from "node:crypto";
 import { EvalStore, digest, processIsRunning } from "./store";
 import { EvalRunner } from "./runner";
@@ -17,7 +18,14 @@ export interface ModelComparison {
 export async function compareModels(input: ComparisonInput, store: EvalStore, dependencies: {
   createAdapter(model: string): Promise<AgentAdapter>; judge: Judge; judgeModel: string; graderVersion: string;
 }, signal: AbortSignal): Promise<ModelComparison> {
-  if (input.baselineModel === input.candidateModel || ![input.baselineModel, input.candidateModel].every(model => /^[a-zA-Z0-9._-]+$/.test(model))) throw new Error("Choose two distinct valid model deployments");
+  input = { ...input, baselineModel: evalModelOverride(input.baselineModel), candidateModel: evalModelOverride(input.candidateModel) };
+  const { AZURE_OPENAI_RESOURCE_NAME } = await import("../config");
+  const effectiveIdentity = (value: string) => {
+    const settings = parseModelSettings(value)!;
+    const resourceName = (settings.resourceName ?? AZURE_OPENAI_RESOURCE_NAME)?.trim().toLowerCase();
+    return modelIdentity({ ...settings, resourceName });
+  };
+  if (effectiveIdentity(input.baselineModel) === effectiveIdentity(input.candidateModel)) throw new Error("Choose two distinct valid model deployments");
   const repeats = input.repeats ?? 1;
   if (!Number.isInteger(repeats) || repeats < 1 || repeats > 5) throw new Error("Choose 1 to 5 repetitions");
   const releaseSubmission = await store.acquire("submission.lock");
@@ -76,15 +84,16 @@ if (require.main === module) {
     if (!baselineModel || !candidateModel) throw new Error("Usage: npm run eval:compare -- tv|scheduled_task|realtime baseline-deployment candidate-deployment [scenario-id ...]");
     const registration = getEvalAgent(agentId);
     const config = await import("../config");
-    if (!config.AZURE_OPENAI_RESOURCE_NAME) throw new Error("Configure the Azure model endpoint");
-    (await import("./network")).installNetworkBoundary(`${config.AZURE_OPENAI_RESOURCE_NAME}.openai.azure.com`);
+    const judgeModel = process.env.OFFLINE_EVAL_JUDGE_MODEL || config.DEFAULT_EVAL_MODEL;
+    if (!judgeModel) throw new Error("Configure OFFLINE_EVAL_JUDGE_MODEL or AI_MODEL_ADVANCED");
+    const { evalModelHosts } = await import("./modelHosts");
+    const hosts = evalModelHosts([judgeModel, baselineModel, candidateModel]);
+    (await import("./network")).installNetworkBoundary(hosts);
     const { createLlmJudge, GRADER_VERSION } = await import("./judge");
-    const judgeModel = process.env.OFFLINE_EVAL_JUDGE_MODEL || config.AI_MODEL_ADVANCED;
-    if (!judgeModel) throw new Error("Configure the eval judge model");
     const controller = new AbortController();
     process.once("SIGTERM", () => controller.abort()); process.once("SIGINT", () => controller.abort());
     const report = await compareModels({ agentId: registration.id, baselineModel, candidateModel, scenarioIds: scenarioIds.length ? scenarioIds : undefined }, new EvalStore(), {
-      createAdapter: model => registration.createAdapter(model), judge: await createLlmJudge(judgeModel), judgeModel, graderVersion: GRADER_VERSION,
+      createAdapter: model => registration.createAdapter(model), judge: await createLlmJudge(judgeModel, [], "", process.env.OFFLINE_EVAL_JUDGE_MODEL ? undefined : config.AI_MODEL_ADVANCED_REASONING_EFFORT), judgeModel, graderVersion: GRADER_VERSION,
     }, controller.signal);
     console.log(JSON.stringify({ id: report.id, status: report.status, pairs: report.pairs }, null, 2));
     if (report.status !== "completed") process.exitCode = 1;

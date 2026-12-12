@@ -1,12 +1,13 @@
 import { Container, CosmosClient, PartitionKeyKind } from "@azure/cosmos";
 import { embed } from "ai";
-import { azureProvider } from "../../ai";
+import { azureProviderFor } from "../../ai";
 import {
   AZURE_COSMOS_DATABASE,
   AZURE_COSMOS_ENDPOINT,
   AZURE_COSMOS_KEY,
   AZURE_COSMOS_TV_FLOW_CONTAINER,
   EMBEDDING_MODEL,
+  EMBEDDING_MODEL_RESOURCE_NAME,
   TV_FLOW_MEMORY_MIN_SIMILARITY,
   TV_FLOW_MEMORY_TOP_K,
 } from "../../config";
@@ -191,7 +192,7 @@ function getPrimaryDeviceId(steps: TvAgentStep[]): string {
 async function generateEmbedding(text: string): Promise<number[]> {
   try {
     const { embedding } = await embed({
-      model: azureProvider.embeddingModel(EMBEDDING_MODEL),
+      model: azureProviderFor(EMBEDDING_MODEL_RESOURCE_NAME).embeddingModel(EMBEDDING_MODEL),
       value: text,
     });
     return embedding;

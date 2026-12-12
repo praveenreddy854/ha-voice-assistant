@@ -42,6 +42,16 @@ REACT_APP_API_BASE_URL=http://localhost:3005
 
 #### Backend Environment (`service/.env`)
 
+Add an optional `resourceName` to any model setting to route it to a specific Azure OpenAI resource. This works for text and vision tiers, Home Assistant, GPT Live, embeddings, and evaluation judges and reviewers. For example, to keep text calls on the default resource and send voice to another resource, use the following settings.
+
+```dotenv
+AZURE_OPENAI_RESOURCE_NAME=text-east
+AZURE_OPENAI_API_KEY=<text-resource-key>
+AI_MODEL_LIVE='{"model":"gpt-live-1","resourceName":"voice-east","apiKey":"<voice-resource-key>"}'
+```
+
+Use the resource name alone, without a URL. Each explicitly configured model without `resourceName` uses `AZURE_OPENAI_RESOURCE_NAME` (or the existing endpoint fallback). An inherited tier retains its parent's resource. The service looks for `AZURE_OPENAI_API_KEY_<RESOURCE>` with the name uppercased and hyphens replaced by underscores, then uses `AZURE_OPENAI_API_KEY` if absent. Set the matching key for each distinct resource. Only `AI_MODEL_LIVE` accepts an inline `apiKey`. It takes precedence over both environment key fallbacks and applies only to the voice WebSocket. Keep the value private and restart the backend after edits.
+
 ```env
 HOME_ASSISTANT_URL=http://your-ha-instance:8123
 HOME_ASSISTANT_TOKEN=your_ha_long_lived_access_token
@@ -220,7 +230,7 @@ The application integrates with Home Assistant through:
 
 After browser wake-word detection, the server streams 24 kHz PCM16 audio to GPT Live. Its full-duplex voice model delegates work to the application, whose existing AI SDK loop selects tools and Specialist agents. Existing Home Assistant tools, confirmations, ScheduledTasks, memory, and TV jobs remain server-owned.
 
-Deploy `gpt-live-1` in Azure Foundry and set `AI_MODEL_LIVE` to its deployment name. The application uses the existing `AI_MODEL_ADVANCED` for delegated reasoning; no separate GPT Live backend deployment is required. Optionally set `GPT_LIVE_VOICE` (defaults to `marin`). The resource and API key use the existing Azure OpenAI settings. `AI_MODEL_LIVE_BACKEND`, `AI_MODEL_REALTIME`, and `AI_MODEL_TRANSCRIBE` are not used for browser voice. The independent native Realtime evaluation adapter retains its legacy settings.
+Deploy `gpt-live-1` in Azure Foundry and set `AI_MODEL_LIVE` to its deployment name. The application uses the existing `AI_MODEL_ADVANCED` for delegated reasoning; no separate GPT Live backend deployment is required. Optionally set `GPT_LIVE_VOICE` (defaults to `marin`). The optional `resourceName` and `apiKey` in `AI_MODEL_LIVE` apply to the voice socket independently of delegated reasoning. `AI_MODEL_LIVE_BACKEND`, `AI_MODEL_REALTIME`, and `AI_MODEL_TRANSCRIBE` are not used for browser voice. The independent native Realtime evaluation adapter retains its legacy settings.
 
 The internal `/api/realtime-chat` route is retained for browser compatibility. GPT Live has no authoritative turn-completed event: transcript display and speech completion use silence-based grouping. Client delegation waits for a delegation event and 800 ms without new transcript fragments before running a request. Browser-submitted wake-word text goes through the same AI SDK adapter. Delegation IDs correlate replies, repeated IDs are ignored, and requests run in order. The command mic stops after 30 seconds, while agent work, speech streaming, and queued playback continue to completion. Wake-word listening resumes after the reply finishes; Stop still silences it immediately. Muted sessions close only after work and speech settle.
 

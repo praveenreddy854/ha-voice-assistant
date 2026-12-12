@@ -24,8 +24,9 @@ import type {
   LanguageModelMiddleware,
 } from "ai";
 import type { z } from "zod";
-import { AI_MODEL_ADVANCED } from "../../config";
-import { azureProvider } from "../../ai";
+import { AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_RESOURCE_NAME, AI_MODEL_ADVANCED_REASONING_EFFORT } from "../../config";
+import { modelIdentity, parseModelSettings, reasoningSettings, type ReasoningEffort } from "../../modelSettings";
+import { azureProviderFor } from "../../ai";
 import { getRequestContext, withRequestContext } from "../../requestContext";
 import type { AgentPauseGate } from "./types";
 
@@ -71,6 +72,8 @@ export interface AgentLoopConfig {
   model?: string;
   /** Require a tool call on each provider step, including the completion handoff. */
   requireToolCall?: boolean;
+  resourceName?: string;
+  reasoningEffort?: ReasoningEffort;
   /** Optional observation middleware; offline evals retain raw calls before tool validation. */
   modelMiddleware?: LanguageModelMiddleware;
   /** Called after each LLM step for logging/tracking. */
@@ -83,6 +86,7 @@ export interface StepEvent {
   toolCalls: Array<{ toolName: string; toolCallId: string; args: unknown; error?: string }>;
   finishReason: string;
   requestModel: string;
+  modelSettingsId?: string;
   responseModel?: string;
   responseId?: string;
   provider: string;
@@ -211,10 +215,15 @@ interface GenerateResultShape {
 
 export function createAgentLoop(
   config: AgentLoopConfig,
-  resolveModel: (modelId: string) => Exclude<LanguageModel, string> = azureProvider
+  resolveModel?: (modelId: string) => Exclude<LanguageModel, string>
 ): AgentLoop {
   const sessions = new Map<string, AgentLoopSession>();
-  const model = config.model || AI_MODEL_ADVANCED;
+  const selectedModel = parseModelSettings(config.model || AI_MODEL_ADVANCED);
+  const model = selectedModel?.model;
+  const resourceName = config.resourceName ?? selectedModel?.resourceName
+    ?? (config.model ? undefined : AI_MODEL_ADVANCED_RESOURCE_NAME);
+  const reasoningEffort = config.reasoningEffort ?? selectedModel?.reasoningEffort
+    ?? (config.model ? undefined : AI_MODEL_ADVANCED_REASONING_EFFORT);
   const maxIterations = config.maxIterations || 20;
 
   // Build AI SDK tool set from our definitions
@@ -348,10 +357,11 @@ export function createAgentLoop(
       const toolsContext = Object.fromEntries(
         Object.keys(aiTools).map((toolName) => [toolName, sharedToolContext])
       );
-      const languageModel = resolveModel(model ?? "");
+      const languageModel = (resolveModel ?? azureProviderFor(resourceName))(model ?? "");
       const result = await generateText<typeof aiTools, AgentToolContext>({
         model: config.modelMiddleware ? wrapLanguageModel({ model: languageModel, middleware: config.modelMiddleware }) : languageModel,
         tools: aiTools,
+        ...reasoningSettings(reasoningEffort),
         toolChoice: config.requireToolCall ? "required" : "auto",
         system: systemPrompt,
         messages: session.messages,
@@ -372,6 +382,7 @@ export function createAgentLoop(
                 })),
                 finishReason: finishReason || "unknown",
                 requestModel: model ?? "unknown",
+                modelSettingsId: model && modelIdentity({ model, resourceName, reasoningEffort }),
                 responseModel: response.modelId || model || undefined,
                 responseId: response.id,
                 provider: "azure.ai.openai",

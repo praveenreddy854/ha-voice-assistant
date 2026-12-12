@@ -1,25 +1,20 @@
 import { createAzure } from "@ai-sdk/azure";
 import { generateText } from "ai";
-import { samplingSettings } from "./modelSettings";
-import {
-  AZURE_OPENAI_API_KEY,
-  AZURE_OPENAI_RESOURCE_NAME,
-  AZURE_OPENAI_API_VERSION,
-} from "./config";
+import { parseModelSettings, reasoningSettings, samplingSettings, type ReasoningEffort } from "./modelSettings";
+import { AZURE_OPENAI_API_VERSION } from "./config";
+import { azureResource } from "./azureResource";
 
-// ============================================================================
-// Provider
-// ============================================================================
+const providers = new Map<string, ReturnType<typeof createAzure>>();
 
-if (!AZURE_OPENAI_RESOURCE_NAME || !AZURE_OPENAI_API_KEY) {
-  throw new Error("OpenAI configuration missing required values");
+export function azureProviderFor(resourceOverride?: string) {
+  const { resourceName, apiKey } = azureResource(resourceOverride);
+  let provider = providers.get(resourceName);
+  if (!provider) {
+    provider = createAzure({ apiKey, resourceName, apiVersion: AZURE_OPENAI_API_VERSION });
+    providers.set(resourceName, provider);
+  }
+  return provider;
 }
-
-export const azureProvider = createAzure({
-  apiKey: AZURE_OPENAI_API_KEY,
-  resourceName: AZURE_OPENAI_RESOURCE_NAME,
-  apiVersion: AZURE_OPENAI_API_VERSION,
-});
 
 // ============================================================================
 // Retry Helper
@@ -83,18 +78,23 @@ async function withRetry<T>(
  */
 export async function generateCompletion(params: {
   model: string;
+  resourceName?: string;
+  reasoningEffort?: ReasoningEffort;
   messages: Array<{ role: string; content: string }>;
   maxTokens?: number;
   temperature?: number;
   abortSignal?: AbortSignal;
 }): Promise<string> {
+  const model = parseModelSettings(params.model);
+  const reasoningEffort = params.reasoningEffort ?? model?.reasoningEffort;
   return withRetry(async () => {
     const result = await generateText({
-      model: azureProvider(params.model),
+      model: azureProviderFor(params.resourceName ?? model?.resourceName)(model?.model ?? ""),
       messages: params.messages as any,
       abortSignal: params.abortSignal,
       maxOutputTokens: params.maxTokens ?? 1000,
-      ...samplingSettings(params.model, params.temperature),
+      ...reasoningSettings(reasoningEffort),
+      ...samplingSettings(model?.model ?? "", params.temperature, reasoningEffort),
     });
     return result.text;
   }, 2, 500, params.abortSignal);
@@ -105,6 +105,8 @@ export async function generateCompletion(params: {
  */
 export async function generateJsonCompletion<T>(params: {
   model: string;
+  resourceName?: string;
+  reasoningEffort?: ReasoningEffort;
   messages: Array<{ role: string; content: string }>;
   maxTokens?: number;
   temperature?: number;
@@ -118,15 +120,19 @@ export async function generateJsonCompletion<T>(params: {
  */
 export async function generateVisionText(params: {
   model: string;
+  resourceName?: string;
+  reasoningEffort?: ReasoningEffort;
   prompt: string;
   imageBase64: string;
   imageContentType: string;
   maxTokens?: number;
   temperature?: number;
 }): Promise<string> {
+  const model = parseModelSettings(params.model);
+  const reasoningEffort = params.reasoningEffort ?? model?.reasoningEffort;
   return withRetry(async () => {
     const result = await generateText({
-      model: azureProvider(params.model),
+      model: azureProviderFor(params.resourceName ?? model?.resourceName)(model?.model ?? ""),
       messages: [
         {
           role: "user",
@@ -145,7 +151,8 @@ export async function generateVisionText(params: {
         },
       ],
       maxOutputTokens: params.maxTokens ?? 500,
-      ...samplingSettings(params.model, params.temperature),
+      ...reasoningSettings(reasoningEffort),
+      ...samplingSettings(model?.model ?? "", params.temperature, reasoningEffort),
     });
     return result.text;
   });

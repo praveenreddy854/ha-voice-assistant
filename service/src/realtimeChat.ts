@@ -3,9 +3,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { LiveDelegationController, type VoiceHistoryItem } from "./liveDelegation";
 import { runLiveVoiceAgent, type LiveVoiceTool } from "./liveVoiceAgent";
 import WebSocket, { WebSocketServer } from "ws";
+import { redactLogText } from "./logSanitizer";
+import { azureResource } from "./azureResource";
 import {
-  AZURE_OPENAI_API_KEY,
-  AZURE_OPENAI_RESOURCE_NAME,
+  AI_MODEL_LIVE_RESOURCE_NAME,
+  AI_MODEL_LIVE_API_KEY,
   AI_MODEL_LIVE,
   AI_MODEL_ADVANCED,
   GPT_LIVE_VOICE,
@@ -638,10 +640,10 @@ Delegate answers to a pending clarification or confirmation to the application, 
 Only the application can accept commands, confirm actions, or report their outcome. Do not acknowledge acceptance before its result arrives.
 User and assistant transcript fragments can overlap; do not interpret each fragment as a completed turn.`;
 
-function connectAzure(onReady: () => void): void {
+function connectAzure({ resourceName, apiKey }: ReturnType<typeof azureResource>, onReady: () => void): void {
   const ws = new WebSocket(
-    `wss://${AZURE_OPENAI_RESOURCE_NAME}.openai.azure.com/openai/v1/live/sessions`,
-    { headers: { "api-key": AZURE_OPENAI_API_KEY! } }
+    `wss://${resourceName}.openai.azure.com/openai/v1/live/sessions`,
+    { headers: { "api-key": apiKey } }
   );
   azureWs = ws;
   azureReady = false;
@@ -805,15 +807,15 @@ function connectAzure(onReady: () => void): void {
           ws.close();
           break;
         case "error":
-          sendClient({ type: "error", message: event.error?.message || "GPT Live API error" });
+          sendClient({ type: "error", message: redactLogText(event.error?.message || "GPT Live API error") });
           break;
       }
     } catch (error) {
-      sendClient({ type: "error", message: error instanceof Error ? error.message : "GPT Live event failed" });
+      sendClient({ type: "error", message: error instanceof Error ? redactLogText(error.message) : "GPT Live event failed" });
     }
   });
   ws.on("error", (error) => {
-    if (current()) sendClient({ type: "error", message: `GPT Live connection error: ${error.message}` });
+    if (current()) sendClient({ type: "error", message: `GPT Live connection error: ${redactLogText(error.message)}` });
   });
   ws.on("close", () => {
     delegations.dispose();
@@ -852,12 +854,16 @@ export function setupRealtimeChatProxy(server: http.Server): void {
     activeClientWs = clientWs;
     fullTranscript = "";
     pendingFollowUp = false;
-    if (!AI_MODEL_ADVANCED || !AZURE_OPENAI_RESOURCE_NAME || !AZURE_OPENAI_API_KEY) {
-      sendClient({ type: "error", message: "Configure AI_MODEL_ADVANCED, AZURE_OPENAI_RESOURCE_NAME, and AZURE_OPENAI_API_KEY for GPT Live." });
+    let liveResource: ReturnType<typeof azureResource>;
+    try {
+      if (!AI_MODEL_ADVANCED) throw new Error("Configure AI_MODEL_ADVANCED for GPT Live.");
+      liveResource = azureResource(AI_MODEL_LIVE_RESOURCE_NAME, AI_MODEL_LIVE_API_KEY);
+    } catch (error) {
+      sendClient({ type: "error", message: (error as Error).message });
       clientWs.close();
       return;
     }
-    connectAzure(() => sendClient({ type: "session_ready" }));
+    connectAzure(liveResource, () => sendClient({ type: "session_ready" }));
     clientWs.on("message", async (data) => {
       if (activeClientWs !== clientWs) return;
       try {

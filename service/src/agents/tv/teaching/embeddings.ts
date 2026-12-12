@@ -4,8 +4,8 @@
  */
 
 import { embed } from "ai";
-import { azureProvider } from "../../../ai";
-import { EMBEDDING_MODEL } from "../../../config";
+import { azureProviderFor } from "../../../ai";
+import { EMBEDDING_MODEL, EMBEDDING_MODEL_RESOURCE_NAME } from "../../../config";
 import { loadIndex } from "./storage";
 import { SimilarRecording } from "./types";
 
@@ -15,7 +15,7 @@ import { SimilarRecording } from "./types";
 export async function generateEmbedding(text: string): Promise<number[]> {
   try {
     const { embedding } = await embed({
-      model: azureProvider.embeddingModel(EMBEDDING_MODEL),
+      model: azureProviderFor(EMBEDDING_MODEL_RESOURCE_NAME).embeddingModel(EMBEDDING_MODEL),
       value: text,
     });
     return embedding;
