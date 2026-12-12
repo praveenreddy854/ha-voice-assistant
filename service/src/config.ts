@@ -44,8 +44,10 @@ const advancedModel = parseModelSettings(process.env.AI_MODEL_ADVANCED, "AI_MODE
 export const AI_MODEL_ADVANCED = advancedModel?.model;
 export const AI_MODEL_ADVANCED_RESOURCE_NAME = advancedModel?.resourceName;
 export const AI_MODEL_ADVANCED_REASONING_EFFORT = advancedModel?.reasoningEffort;
-// Preserve the deployment's resource when a judge inherits the advanced tier.
-export const DEFAULT_EVAL_MODEL = advancedModel?.resourceName ? JSON.stringify(advancedModel) : AI_MODEL_ADVANCED;
+// Keep evaluation cohorts distinct when the inherited resource or reasoning effort changes.
+export const DEFAULT_EVAL_MODEL = advancedModel?.resourceName || advancedModel?.reasoningEffort
+  ? JSON.stringify(advancedModel)
+  : AI_MODEL_ADVANCED;
 
 /** Device-command translation needs the same intent fidelity as voice reasoning. */
 const homeAssistantModel = parseModelSettings(process.env.AI_MODEL_HOME_ASSISTANT, "AI_MODEL_HOME_ASSISTANT") ?? advancedModel;

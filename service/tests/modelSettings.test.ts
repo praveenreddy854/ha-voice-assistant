@@ -108,3 +108,11 @@ test("tier fallback inherits all JSON settings, while overrides retain provider 
   assert.throws(() => withModels({ AI_MODEL_ADVANCED: '{"model":"advanced","reasoningEffort":"typo"}' }, () => {}), /AI_MODEL_ADVANCED must be/);
   assert.throws(() => withModels({ AI_MODEL_ADVANCED: "advanced,high" }, () => {}), /CSV pairs are not supported/);
 });
+
+test("inherited judge identities distinguish reasoning settings even on the default resource", () => {
+  withModels({ AI_MODEL_ADVANCED: "judge" }, config => assert.equal(config.DEFAULT_EVAL_MODEL, "judge"));
+  for (const reasoningEffort of ["low", "high"]) {
+    const model = JSON.stringify({ model: "judge", reasoningEffort });
+    withModels({ AI_MODEL_ADVANCED: model }, config => assert.equal(config.DEFAULT_EVAL_MODEL, model));
+  }
+});
