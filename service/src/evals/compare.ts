@@ -1,4 +1,4 @@
-import { evalModelOverride } from "../modelSettings";
+import { evalModelOverride, modelIdentity, parseModelSettings } from "../modelSettings";
 import { randomUUID } from "node:crypto";
 import { EvalStore, digest, processIsRunning } from "./store";
 import { EvalRunner } from "./runner";
@@ -19,7 +19,13 @@ export async function compareModels(input: ComparisonInput, store: EvalStore, de
   createAdapter(model: string): Promise<AgentAdapter>; judge: Judge; judgeModel: string; graderVersion: string;
 }, signal: AbortSignal): Promise<ModelComparison> {
   input = { ...input, baselineModel: evalModelOverride(input.baselineModel), candidateModel: evalModelOverride(input.candidateModel) };
-  if (input.baselineModel === input.candidateModel) throw new Error("Choose two distinct valid model deployments");
+  const { AZURE_OPENAI_RESOURCE_NAME } = await import("../config");
+  const effectiveIdentity = (value: string) => {
+    const settings = parseModelSettings(value)!;
+    const resourceName = (settings.resourceName ?? AZURE_OPENAI_RESOURCE_NAME)?.trim().toLowerCase();
+    return modelIdentity({ ...settings, resourceName });
+  };
+  if (effectiveIdentity(input.baselineModel) === effectiveIdentity(input.candidateModel)) throw new Error("Choose two distinct valid model deployments");
   const repeats = input.repeats ?? 1;
   if (!Number.isInteger(repeats) || repeats < 1 || repeats > 5) throw new Error("Choose 1 to 5 repetitions");
   const releaseSubmission = await store.acquire("submission.lock");

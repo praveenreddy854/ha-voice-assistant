@@ -7,6 +7,8 @@ import { compareModels, type ModelComparison } from "../src/evals/compare";
 import { EvalStore } from "../src/evals/store";
 import type { AgentAdapter, Assessment, Judge } from "../src/evals/types";
 
+process.env.AZURE_OPENAI_RESOURCE_NAME = "comparison-default";
+
 const scenarios = ["first", "second"].map(id => ({ id, version: "1", request: id, expectations: "Fixture state determines fulfillment", initial: { clock: "fixed", count: 0 }, context: { task: id, target: "fixture", app: "fixture", startingState: "fixture" } }));
 const judge: Judge = async (assessment, groups) => {
   assert.equal(groups.length, 0, "Judge grouping context must not change after grading the first model");
@@ -67,6 +69,10 @@ test("CLI comparisons distinguish resource and effort settings without accepting
   const compare = (candidate: string) => compareModels({
     agentId: "tv", baselineModel, candidateModel: candidate, scenarioIds: ["first"],
   }, store, dependencies, new AbortController().signal);
+  await assert.rejects(compareModels({
+    agentId: "tv", baselineModel: "shared",
+    candidateModel: JSON.stringify({ model: "shared", resourceName: "COMPARISON-DEFAULT" }),
+  }, store, dependencies, new AbortController().signal), /distinct/);
   await assert.rejects(compare('{"resourceName":"EAST","reasoningEffort":"low","model":"shared"}'), /distinct/);
   await assert.rejects(compare('{"model":"shared","apiKey":"secret"}'), /evaluation model/);
   assert.equal((await compare(candidateModel)).status, "completed");
