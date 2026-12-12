@@ -1,4 +1,4 @@
-import { HOME_ASSISTANT_URL, HOME_ASSISTANT_TOKEN, AI_MODEL_HOME_ASSISTANT, AI_MODEL_HOME_ASSISTANT_RESOURCE_NAME, AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT } from "./config";
+import { HOME_ASSISTANT_URL, HOME_ASSISTANT_TOKEN, AI_MODEL_HOME_ASSISTANT, AI_MODEL_HOME_ASSISTANT_ID, AI_MODEL_HOME_ASSISTANT_RESOURCE_NAME, AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT } from "./config";
 import fs from "fs";
 import path from "path";
 import { HassServiceCommandBody, HassServiceCommand, HassState, HassTranslationResponse } from "./types/ha";
@@ -118,12 +118,13 @@ export async function getHACommandBody(
     const sessionId = getActiveSessionId();
     if (sessionId) retainHAEvidence(() => {
       addEvent(sessionId, "ha.translation.configuration", "Home Assistant translation configuration", {
-        model: AI_MODEL_HOME_ASSISTANT || "unreported",
+        model: AI_MODEL_HOME_ASSISTANT || "unreported", modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID,
         promptVersion: createHash("sha256").update(promptCache.get(homeAssistantCacheKey) || "").digest("hex").slice(0, 24),
       });
       addLLMStep(sessionId, {
         stepNumber: 1, timestamp: new Date(started).toISOString(), finishReason: "translation_response",
-        requestModel: AI_MODEL_HOME_ASSISTANT, text: responseText, toolCalls: [], messages,
+        requestModel: AI_MODEL_HOME_ASSISTANT, modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID,
+        text: responseText, toolCalls: [], messages,
         responseTimeMs: Date.now() - started,
       });
     });
@@ -140,7 +141,7 @@ export async function getHACommandBody(
     if (options?.abortSignal?.aborted) {
       throw options.abortSignal.reason ?? error;
     }
-    const details = { stage, model: AI_MODEL_HOME_ASSISTANT || "unreported", ...safeErrorDetails(error) };
+    const details = { stage, model: AI_MODEL_HOME_ASSISTANT || "unreported", modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID, ...safeErrorDetails(error) };
     console.error("Failed to get Home Assistant command:", details);
     const sessionId = getActiveSessionId();
     if (sessionId) retainHAEvidence(() => addEvent(sessionId, "ha.translation.failed", "Home Assistant command translation failed", details));
@@ -366,7 +367,7 @@ export async function executeHACommand(
   retainHAEvidence(() => {
     createTrace(sessionId, "home_assistant", command);
     addEvent(sessionId, "ha.execution.started", "Downstream Home Assistant command execution", {
-      parentSessionId, model: AI_MODEL_HOME_ASSISTANT || "unreported",
+      parentSessionId, model: AI_MODEL_HOME_ASSISTANT || "unreported", modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID,
       jobId: getRequestContext()?.jobId, originSessionId: getRequestContext()?.originSessionId,
       evidenceScope: "Command translation, memory augmentations and HTTP results. Transport acceptance does not establish physical completion; no unobserved state is inferred.",
     });

@@ -50,6 +50,7 @@ export const DEFAULT_EVAL_MODEL = advancedModel && modelIdentity(advancedModel);
 /** Device-command translation needs the same intent fidelity as voice reasoning. */
 const homeAssistantModel = parseModelSettings(process.env.AI_MODEL_HOME_ASSISTANT, "AI_MODEL_HOME_ASSISTANT") ?? advancedModel;
 export const AI_MODEL_HOME_ASSISTANT = homeAssistantModel?.model;
+export const AI_MODEL_HOME_ASSISTANT_ID = homeAssistantModel && modelIdentity(homeAssistantModel);
 export const AI_MODEL_HOME_ASSISTANT_RESOURCE_NAME = homeAssistantModel?.resourceName;
 export const AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT = homeAssistantModel?.reasoningEffort;
 
