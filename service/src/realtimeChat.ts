@@ -1,5 +1,6 @@
 import http from "http";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { redactLogText } from "./logSanitizer";
 import { LiveDelegationController, type VoiceHistoryItem } from "./liveDelegation";
 import { runLiveVoiceAgent, type LiveVoiceTool } from "./liveVoiceAgent";
 import WebSocket, { WebSocketServer } from "ws";
@@ -64,6 +65,12 @@ function sendClient(payload: JsonRecord): void {
   if (delivery) { delivery.client(payload); return; }
   if (!isClientActive()) return;
   activeClientWs?.send(JSON.stringify(payload));
+}
+
+function sendClientError(message: string): void {
+  // Legacy resource overrides can also appear in DNS errors.
+  const safe = redactLogText(message).replace(/\b[a-z0-9-]+(?=\.openai\.azure\.com\b)/gi, "[REDACTED]");
+  sendClient({ type: "error", message: safe });
 }
 
 function sendAzure(payload: JsonRecord): void {
@@ -804,15 +811,15 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
           ws.close();
           break;
         case "error":
-          sendClient({ type: "error", message: event.error?.message || "GPT Live API error" });
+          sendClientError(typeof event.error?.message === "string" && event.error.message ? event.error.message : "GPT Live API error");
           break;
       }
     } catch (error) {
-      sendClient({ type: "error", message: error instanceof Error ? error.message : "GPT Live event failed" });
+      sendClientError(error instanceof Error ? error.message : "GPT Live event failed");
     }
   });
   ws.on("error", (error) => {
-    if (current()) sendClient({ type: "error", message: `GPT Live connection error: ${error.message}` });
+    if (current()) sendClientError(`GPT Live connection error: ${error.message}`);
   });
   ws.on("close", () => {
     delegations.dispose();
@@ -856,7 +863,7 @@ export function setupRealtimeChatProxy(server: http.Server): void {
       foundryConnectionFor(AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_RESOURCE_NAME); // Live delegates reasoning to a separate deployment.
       liveConnection = foundryConnectionFor(AI_MODEL_LIVE, AI_MODEL_LIVE_RESOURCE_NAME, AI_MODEL_LIVE_API_KEY);
     } catch (error) {
-      sendClient({ type: "error", message: error instanceof Error ? error.message : "Missing Foundry configuration." });
+      sendClientError(error instanceof Error ? error.message : "Missing Foundry configuration.");
       clientWs.close();
       return;
     }
@@ -885,7 +892,7 @@ export function setupRealtimeChatProxy(server: http.Server): void {
           }
         }
       } catch (error) {
-        sendClient({ type: "error", message: error instanceof Error ? error.message : "Invalid client message" });
+        sendClientError(error instanceof Error ? error.message : "Invalid client message");
       }
     });
     const disconnect = () => {

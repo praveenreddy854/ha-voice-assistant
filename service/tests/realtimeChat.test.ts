@@ -301,6 +301,32 @@ test("Live startup errors reach the browser", () => {
   cleanup(fixture);
 });
 
+test("Live provider, event and connection errors redact Foundry credentials before reaching the browser", t => {
+  const fixture = proxyFixture();
+  t.after(() => cleanup(fixture));
+  const key = "synthetic/key+value";
+  for (const [name, value] of Object.entries({
+    AZURE_OPENAI_RESOURCE_NAME_EUS2: "Private-Voice",
+    AZURE_OPENAI_API_KEY_EUS2: key,
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+
+  fixture.azure.receive({ type: "error", error: { message: `Invalid key for Private-Voice: ${key}` } });
+  fixture.azure.emit("message", { toString() { throw new Error(`Decode failed: ${encodeURIComponent(key)}`); } });
+  fixture.azure.emit("error", new Error("getaddrinfo ENOTFOUND test-live.openai.azure.com"));
+  assert.deepEqual(fixture.client.sent, [
+    { type: "error", message: "Invalid key for [REDACTED]: [REDACTED]" },
+    { type: "error", message: "Decode failed: [REDACTED]" },
+    { type: "error", message: "GPT Live connection error: getaddrinfo ENOTFOUND [REDACTED].openai.azure.com" },
+  ]);
+});
+
 test("input transcript fragments are grouped for display rather than treated as commands", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const fixture = proxyFixture();
