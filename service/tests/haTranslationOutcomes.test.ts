@@ -7,6 +7,10 @@ import { SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { getAllTraces, telemetrySpanExporter } from "../src/tracing/agentTraceStore";
 
 test("translation refusals and clarification do not execute device requests", async t => {
+  process.env.AI_MODEL_HOME_ASSISTANT = JSON.stringify({
+    model: "synthetic-translator", resourceName: "test-resource", reasoningEffort: "low",
+  });
+  process.env.AZURE_OPENAI_RESOURCE_NAME = "test-resource";
   process.env.HOME_ASSISTANT_DEVICES = "test_camera";
   const sdk = new NodeSDK({ autoDetectResources: false, spanProcessors: [new SimpleSpanProcessor(telemetrySpanExporter)] });
   sdk.start();
@@ -39,6 +43,8 @@ test("translation refusals and clarification do not execute device requests", as
       const trace = getAllTraces().find(trace => !ids.has(trace.sessionId))!;
       assert.equal(trace.status, "error");
       assert.equal(trace.toolResults.length, 0, "a refusal is not a device request");
+      assert.equal(trace.llmSteps[0].modelSettingsId, process.env.AI_MODEL_HOME_ASSISTANT);
+      assert.equal(trace.llmSteps[0].requestModel, "synthetic-translator");
       assert.equal(trace.llmSteps[0].text, JSON.stringify(output));
     });
     await t.test("clarification reaches the caller without inventing an end action", async () => {

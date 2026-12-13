@@ -5,11 +5,11 @@ import path from "node:path";
 import test from "node:test";
 import dotenv from "dotenv";
 import { MODEL_CATALOG, regionForDeployment } from "../src/modelCatalog";
-import { modelSettingsIdentity, parseModelSettings, REASONING_EFFORTS } from "../src/modelSettings";
+import { isValidModelOverride, modelSettingsIdentity, parseModelSettings, REASONING_EFFORTS } from "../src/modelSettings";
 
 const requireModule = createRequire(__filename);
 const modelKeys = ["AI_MODEL_NANO", "AI_MODEL_MINI", "AI_MODEL_ADVANCED", "AI_MODEL_HOME_ASSISTANT"] as const;
-const modelEnvKeys = [...modelKeys, "EMBEDDING_MODEL"] as const;
+const modelEnvKeys = [...modelKeys, "EMBEDDING_MODEL", "AZURE_OPENAI_RESOURCE_NAME_EUS", "AZURE_OPENAI_API_KEY_EUS", "AZURE_OPENAI_RESOURCE_NAME_EUS2", "AZURE_OPENAI_API_KEY_EUS2", "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_API_KEY"] as const;
 
 function withModels(values: Partial<Record<typeof modelEnvKeys[number], string>>, check: (config: typeof import("../src/config")) => void) {
   const modulePath = requireModule.resolve("../src/config");
@@ -76,14 +76,19 @@ test("example environment has empty Foundry credential placeholders and preserve
   assert.deepEqual(Object.keys(values).filter(key => /^AI_MODEL_|_EVAL_(JUDGE|REVIEW)_MODEL$/.test(key)), []);
 });
 
-test("production tiers ignore legacy environment settings", t => {
+test("regional production tiers ignore legacy environment settings", t => {
   t.mock.method(dotenv, "config", () => ({}));
   withModels({
+    AZURE_OPENAI_RESOURCE_NAME_EUS: "east",
+    AZURE_OPENAI_API_KEY_EUS: "east-key",
+    AZURE_OPENAI_RESOURCE_NAME: "legacy",
+    AZURE_OPENAI_API_KEY: "legacy-key",
     AI_MODEL_NANO: "untracked",
     AI_MODEL_MINI: "untracked",
     AI_MODEL_ADVANCED: "untracked",
     AI_MODEL_HOME_ASSISTANT: "untracked",
   }, config => {
+    assert.throws(() => config.foundryConnectionFor(config.AI_MODEL_LIVE), /RESOURCE_NAME_EUS2/);
     for (const [i, role] of (["nano", "mini", "advanced", "homeAssistant"] as const).entries()) {
       assert.equal(config[modelKeys[i]], MODEL_CATALOG[role].model);
       assert.equal(config[`${modelKeys[i]}_REASONING_EFFORT`], MODEL_CATALOG[role].reasoningEffort);
@@ -105,4 +110,69 @@ test("Live and embedding use East US 2; reasoning and ad-hoc evals use East US",
   }
   assert.equal(regionForDeployment("text-embedding-3-large"), "eus2");
   assert.equal(regionForDeployment("new-eval-candidate"), "eus");
+});
+
+test("HTTP overrides allow effort but cannot redirect requests or supply keys", () => {
+  assert.ok(isValidModelOverride('{"model":"candidate","reasoningEffort":"low"}'));
+  assert.ok(!isValidModelOverride('{"model":"candidate","resourceName":"elsewhere"}'));
+  assert.ok(!isValidModelOverride('{"model":"candidate","apiKey":"invalid"}'));
+});
+
+test("tiers sharing a deployment retain independent reasoning levels", t => {
+  t.mock.method(dotenv, "config", () => ({}));
+  withModels({
+    AI_MODEL_NANO: '{"model":"shared","reasoningEffort":"low"}',
+    AI_MODEL_MINI: '{"model":"shared","reasoningEffort":"medium"}',
+    AI_MODEL_ADVANCED: '{"model":"shared","reasoningEffort":"high"}',
+  }, config => {
+    assert.equal(config.AI_MODEL_NANO, "shared");
+    assert.equal(config.AI_MODEL_MINI, "shared");
+    assert.equal(config.AI_MODEL_ADVANCED, "shared");
+    assert.equal(config.AI_MODEL_NANO_REASONING_EFFORT, "low");
+    assert.equal(config.AI_MODEL_MINI_REASONING_EFFORT, "medium");
+    assert.equal(config.AI_MODEL_ADVANCED_REASONING_EFFORT, "high");
+    assert.equal(config.AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT, "high");
+  });
+});
+
+test("tier fallback inherits all JSON settings, while overrides retain provider defaults", t => {
+  t.mock.method(dotenv, "config", () => ({}));
+  withModels({ AI_MODEL_NANO: '{"model":"nano","reasoningEffort":"none"}' }, config => {
+    for (const key of modelKeys) {
+      assert.equal(config[key], "nano");
+      assert.equal(config[`${key}_REASONING_EFFORT`], "none");
+    }
+  });
+  withModels({
+    AI_MODEL_NANO: '{"model":"nano","reasoningEffort":"low"}',
+    AI_MODEL_MINI: '{"model":"mini","reasoningEffort":"medium"}',
+    AI_MODEL_HOME_ASSISTANT: '{"model":"translator","reasoningEffort":"high"}',
+  }, config => {
+    assert.equal(config.AI_MODEL_ADVANCED, "mini");
+    assert.equal(config.AI_MODEL_ADVANCED_REASONING_EFFORT, "medium");
+    assert.equal(config.AI_MODEL_HOME_ASSISTANT, "translator");
+    assert.equal(config.AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT, "high");
+  });
+  withModels({
+    AI_MODEL_NANO: '{"model":"nano","reasoningEffort":"low"}',
+    AI_MODEL_MINI: "mini",
+    AI_MODEL_ADVANCED: '{"model":"advanced","reasoningEffort":"high"}',
+    AI_MODEL_HOME_ASSISTANT: '{"model":"translator"}',
+  }, config => {
+    assert.equal(config.AI_MODEL_MINI_REASONING_EFFORT, undefined);
+    assert.equal(config.AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT, undefined);
+  });
+  withModels({}, config => {
+    assert.equal(config.AI_MODEL_ADVANCED, MODEL_CATALOG.advanced.model);
+  });
+  assert.throws(() => withModels({ AI_MODEL_ADVANCED: '{"model":"advanced","reasoningEffort":"typo"}' }, () => {}), /AI_MODEL_ADVANCED must be/);
+  assert.throws(() => withModels({ AI_MODEL_ADVANCED: "advanced,high" }, () => {}), /CSV pairs are not supported/);
+});
+
+test("inherited judge identities distinguish reasoning settings even on the default resource", () => {
+  withModels({ AI_MODEL_ADVANCED: "judge" }, config => assert.equal(config.DEFAULT_EVAL_MODEL, "judge"));
+  for (const reasoningEffort of ["low", "high"]) {
+    const model = JSON.stringify({ model: "judge", reasoningEffort });
+    withModels({ AI_MODEL_ADVANCED: model }, config => assert.equal(config.DEFAULT_EVAL_MODEL, model));
+  }
 });

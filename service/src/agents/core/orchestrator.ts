@@ -97,6 +97,7 @@ function getOrCreateLoop(def: AgentDefinition): AgentLoop {
       tools,
       maxIterations: def.maxIterations,
       model: def.model,
+      resourceName: def.resourceName,
       reasoningEffort: def.reasoningEffort,
       onStepFinish: (event) => {
         const toolNames = event.toolCalls.map((tc) => tc.toolName).join(", ") || "none";
@@ -111,6 +112,7 @@ function getOrCreateLoop(def: AgentDefinition): AgentLoop {
             finishReason: event.finishReason,
             requestModel: event.requestModel,
             reasoningEffort: event.reasoningEffort,
+            modelSettingsId: event.modelSettingsId,
             responseModel: event.responseModel,
             responseId: event.responseId,
             provider: event.provider,

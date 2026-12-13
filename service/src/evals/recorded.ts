@@ -1,3 +1,4 @@
+import { summarizeStorageError } from "./storageError";
 import type { AgentTrace } from "../tracing/agentTraceStore";
 import type { TvFlowMemoryDocument } from "../agents/tv/flowMemory";
 import type { CosmosClient } from "@azure/cosmos";
@@ -39,8 +40,8 @@ export function assessmentFromRecord(trace?: AgentTrace, flow?: TvFlowMemoryDocu
   const finalResponse = trace?.finalMessage || flow?.finalMessage || "";
   add({ kind: "final", text: finalResponse || "Final response was not retained" });
   add({ kind: "context", text: "Historical record may be incomplete. Legacy success flags and executionScore are proxies, not verified outcomes. Cosmos steps may omit automatically executed tools. Images, observations, or context absent here are unknown; do not infer that the original agent lacked them. Evidence is grouped by source/type, not a merged chronological timeline. Reconstruct available order from LLM step numbers, tool call IDs, and timestamps; missing order remains an evidence gap. Repeated snapshots, events, and Cosmos copies are not additional actions or mistakes." });
-  const models = new Set(trace?.llmSteps.flatMap(({ requestModel, reasoningEffort }) =>
-    requestModel ? [formatModelSettingsIdentity({ model: requestModel, reasoningEffort })] : []));
+  const models = new Set(trace?.llmSteps.flatMap(({ requestModel, reasoningEffort, modelSettingsId }) =>
+    modelSettingsId ? [modelSettingsId] : requestModel ? [formatModelSettingsIdentity({ model: requestModel, reasoningEffort })] : []));
   const system = trace?.llmSteps.find(s => s.systemMessages?.length)?.systemMessages;
   return { agentId: agent.id, mode: "recorded", request: trace?.userPrompt || flow?.userPrompt || "", finalResponse,
     evaluationScope: agent.id === "realtime" ? "routing" : "execution",
@@ -68,9 +69,9 @@ export async function loadRecordedAssessment(sessionId: string, expectedAgentId 
       }).fetchAll();
       flow = resources[0];
     } catch (error) {
-      if (!trace) throw error;
+      if (!trace) throw new Error(`Cosmos evidence unavailable: ${summarizeStorageError(error)}`);
       const assessment = assessmentFromRecord(trace, undefined, agent.id);
-      assessment.evidence.push({ id: `e${assessment.evidence.length + 1}`, kind: "context", text: `Cosmos supplement unavailable: ${error instanceof Error ? error.message : "read failed"}` });
+      assessment.evidence.push({ id: `e${assessment.evidence.length + 1}`, kind: "context", text: `Cosmos supplement unavailable: ${summarizeStorageError(error)}` });
       return assessment;
     } finally { client?.dispose(); }
   }

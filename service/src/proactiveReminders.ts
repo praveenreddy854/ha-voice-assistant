@@ -2,6 +2,7 @@ import { cronJobs } from "./cronJobs";
 import {
   AI_MODEL_MINI,
   AI_MODEL_MINI_REASONING_EFFORT,
+  AI_MODEL_MINI_RESOURCE_NAME,
   PROACTIVE_REMINDERS_CRON,
   PROACTIVE_REMINDERS_ENABLED,
   PROACTIVE_REMINDER_ON_MINUTES,
@@ -214,6 +215,7 @@ async function buildReminderMessage(situations: Situation[], signal: AbortSignal
     const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
     const text = await generateCompletion({
       model: AI_MODEL_MINI,
+      resourceName: AI_MODEL_MINI_RESOURCE_NAME,
       reasoningEffort: AI_MODEL_MINI_REASONING_EFFORT,
       abortSignal,
       temperature: 0.4,

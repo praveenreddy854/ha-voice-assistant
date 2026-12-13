@@ -1,10 +1,21 @@
+const extraSecrets = new Set<string>();
+
+export function registerLogSecret(secret: string): void {
+  if (secret) extraSecrets.add(secret);
+}
+
 // Keep provider errors and ffmpeg diagnostics useful without retaining credentials.
 export function redactLogText(text: string): string {
   const safe = text.replace(/\b([a-z][a-z\d+.-]*:\/\/)[^\s]*@/gi, '$1[REDACTED]@')
     .replace(/\bBearer\s+[^\s,;"']+/gi, 'Bearer [REDACTED]');
   const variants = new Set<string>();
-  for (const name of ['RTSP_PASSWORD', 'RTSP_USERNAME', 'AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_API_KEY_EUS',
-    'AZURE_OPENAI_API_KEY_EUS2', 'AZURE_OPENAI_RESOURCE_NAME_EUS', 'AZURE_OPENAI_RESOURCE_NAME_EUS2', 'HOME_ASSISTANT_TOKEN']) {
+  for (const secret of extraSecrets) {
+    variants.add(secret);
+    variants.add(encodeURIComponent(secret));
+  }
+  const azureKeys = Object.keys(process.env).filter(key => /^AZURE_OPENAI_API_KEY(?:_|$)/.test(key));
+  for (const name of [...azureKeys, 'RTSP_PASSWORD', 'RTSP_USERNAME',
+    'AZURE_OPENAI_RESOURCE_NAME_EUS', 'AZURE_OPENAI_RESOURCE_NAME_EUS2', 'HOME_ASSISTANT_TOKEN']) {
     const secret = process.env[name];
     if (!secret) continue;
     const values = [secret];

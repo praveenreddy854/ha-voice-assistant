@@ -102,7 +102,7 @@ export async function createLlmJudge(model: string, knownContexts: ComparisonCon
     for (const evidence of assessment.evidence) if (evidence.image) {
       content.push({ type: "text", text: `Evidence image ${evidence.id}: ${evidence.text}` }, { type: "image", image: evidence.image });
     }
-    const result = await generateText({ model: azureProvider(selectedModel?.model ?? ""), ...reasoningSettings(selectedModel?.reasoningEffort), system: [system, additionalInstructions].filter(Boolean).join("\n"), messages: [{ role: "user", content }], abortSignal: signal, maxRetries: 0 });
+    const result = await generateText({ model: azureProvider(selectedModel?.model ?? "", selectedModel?.resourceName), ...reasoningSettings(selectedModel?.reasoningEffort), system: [system, additionalInstructions].filter(Boolean).join("\n"), messages: [{ role: "user", content }], abortSignal: signal, maxRetries: 0 });
     const text = result.text.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
     // SDK aggregate usage drops the raw provider details needed to distinguish absent counts from zero.
     const usage = sumUsage(result.steps.map(step => reportedModelUsage(step.usage, step.usage.raw)));

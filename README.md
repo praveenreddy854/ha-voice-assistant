@@ -53,7 +53,9 @@ AZURE_OPENAI_RESOURCE_NAME_EUS2=
 AZURE_OPENAI_API_KEY_EUS2=
 ```
 
-When migrating, replace the unsuffixed resource/endpoint and key settings with the matching regional pair and supply the other pair separately. Remove old `AI_MODEL_*` and eval judge/reviewer model variables: they no longer select deployments. Restart the backend. A missing regional credential fails the affected request; credentials are never borrowed from another region.
+Existing installations can continue using the unsuffixed Azure resource and key until migration. In that mode, each tier accepts a deployment name or JSON such as `{"model":"shared","resourceName":"text-east","reasoningEffort":"low"}`. Set `AZURE_OPENAI_API_KEY_TEXT_EAST` for that resource or use the default key. Only `AI_MODEL_LIVE` also accepts an inline `apiKey`. Keep secrets outside Git.
+
+Setting any nonempty regional resource or key enables regional routing for all catalog roles. When migrating, replace the unsuffixed resource/endpoint and key settings with the matching regional pair and supply the other pair separately. Remove old `AI_MODEL_*` and eval judge/reviewer model variables: they no longer select deployments. Restart the backend. A missing regional credential fails the affected request; credentials are never borrowed from another region.
 
 Keep your existing `EMBEDDING_MODEL` value and deploy it in East US 2. Installations that used `example.env` should retain `text-embedding-3-large`; if the variable was unset, the catalog still defaults to `text-embedding-ada-002`. To switch models later, re-embed persisted memories, TV flows, and teaching recordings so they remain searchable.
 

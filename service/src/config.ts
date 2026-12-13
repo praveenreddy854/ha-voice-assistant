@@ -1,5 +1,8 @@
-import dotenv from "dotenv";
 import { MODEL_CATALOG, regionForDeployment } from "./modelCatalog";
+import { azureResource, defaultResourceName } from "./azureResource";
+import dotenv from "dotenv";
+import { registerLogSecret } from "./logSanitizer";
+import { type ModelSettings, modelIdentity, parseModelSettings } from "./modelSettings";
 
 dotenv.config();
 
@@ -7,7 +10,27 @@ dotenv.config();
 // Azure OpenAI
 // ============================================================================
 
-export function foundryConnectionFor(model: string) {
+export const AZURE_OPENAI_API_KEY = process.env.AZURE_OPENAI_API_KEY;
+
+export const AZURE_OPENAI_RESOURCE_NAME = defaultResourceName();
+
+export const AZURE_OPENAI_API_VERSION =
+  process.env.AZURE_OPENAI_API_VERSION ?? "2025-01-01-preview";
+
+// ============================================================================
+// Three-Tier Model System
+// ============================================================================
+
+// A partial regional configuration must fail on the affected route, never cross regions.
+export const regionalRouting = ["EUS", "EUS2"].some(region =>
+  process.env["AZURE_OPENAI_RESOURCE_NAME_" + region]?.trim() || process.env["AZURE_OPENAI_API_KEY_" + region]?.trim());
+const useLegacyModels = !regionalRouting;
+
+export function foundryConnectionFor(model: string, override?: string, keyOverride?: string) {
+  if (!regionalRouting || override) {
+    const connection = azureResource(override, keyOverride);
+    return { ...connection, hostname: connection.resourceName + ".openai.azure.com" };
+  }
   const suffix = regionForDeployment(model).toUpperCase();
   const resourceVar = `AZURE_OPENAI_RESOURCE_NAME_${suffix}`;
   const keyVar = `AZURE_OPENAI_API_KEY_${suffix}`;
@@ -20,21 +43,66 @@ export function foundryConnectionFor(model: string) {
   return { resourceName, apiKey, hostname: `${resourceName.toLowerCase()}.openai.azure.com` };
 }
 
-export const AZURE_OPENAI_API_VERSION =
-  process.env.AZURE_OPENAI_API_VERSION ?? "2025-01-01-preview";
+// Inherit only explicit overrides. A missing tier still gets its own catalog default.
+function legacyTier(name: string) {
+  return useLegacyModels ? parseModelSettings(process.env[name], name) : undefined;
+}
+const nanoOverride = legacyTier("AI_MODEL_NANO");
+const miniOverride = legacyTier("AI_MODEL_MINI") ?? nanoOverride;
+const advancedOverride = legacyTier("AI_MODEL_ADVANCED") ?? miniOverride;
+const nanoModel: ModelSettings = nanoOverride ?? MODEL_CATALOG.nano;
+const miniModel: ModelSettings = miniOverride ?? MODEL_CATALOG.mini;
+const advancedModel: ModelSettings = advancedOverride ?? MODEL_CATALOG.advanced;
+const homeAssistantModel: ModelSettings = legacyTier("AI_MODEL_HOME_ASSISTANT") ?? advancedOverride ?? MODEL_CATALOG.homeAssistant;
 
-// ============================================================================
-// Three-Tier Model System
-// ============================================================================
+export const AI_MODEL_NANO = nanoModel.model;
+export const AI_MODEL_NANO_RESOURCE_NAME = nanoModel.resourceName;
+export const AI_MODEL_NANO_REASONING_EFFORT = nanoModel.reasoningEffort;
 
-export const { model: AI_MODEL_NANO, reasoningEffort: AI_MODEL_NANO_REASONING_EFFORT } = MODEL_CATALOG.nano;
-export const { model: AI_MODEL_MINI, reasoningEffort: AI_MODEL_MINI_REASONING_EFFORT } = MODEL_CATALOG.mini;
-export const { model: AI_MODEL_ADVANCED, reasoningEffort: AI_MODEL_ADVANCED_REASONING_EFFORT } = MODEL_CATALOG.advanced;
-export const { model: AI_MODEL_HOME_ASSISTANT, reasoningEffort: AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT } = MODEL_CATALOG.homeAssistant;
-// Keep existing vectors in the same model space when migrating Foundry settings.
-export const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL?.trim() || MODEL_CATALOG.embedding.model;
-export const AI_MODEL_LIVE = MODEL_CATALOG.live.model;
+export const AI_MODEL_MINI = miniModel.model;
+export const AI_MODEL_MINI_RESOURCE_NAME = miniModel.resourceName;
+export const AI_MODEL_MINI_REASONING_EFFORT = miniModel.reasoningEffort;
+
+export const AI_MODEL_ADVANCED = advancedModel.model;
+export const AI_MODEL_ADVANCED_RESOURCE_NAME = advancedModel.resourceName;
+export const AI_MODEL_ADVANCED_REASONING_EFFORT = advancedModel.reasoningEffort;
+// Keep evaluation cohorts distinct when the inherited resource or reasoning effort changes.
+export const DEFAULT_EVAL_MODEL = modelIdentity(advancedModel);
+export const OFFLINE_JUDGE = useLegacyModels
+  ? process.env.OFFLINE_EVAL_JUDGE_MODEL || DEFAULT_EVAL_MODEL : modelIdentity(MODEL_CATALOG.offlineJudge);
+export const ONLINE_JUDGE = useLegacyModels
+  ? process.env.ONLINE_EVAL_JUDGE_MODEL || OFFLINE_JUDGE : modelIdentity(MODEL_CATALOG.onlineJudge);
+export const ONLINE_REVIEWER = useLegacyModels
+  ? process.env.ONLINE_EVAL_REVIEW_MODEL || ONLINE_JUDGE : modelIdentity(MODEL_CATALOG.onlineReviewer);
+
+export const AI_MODEL_HOME_ASSISTANT = homeAssistantModel.model;
+export const AI_MODEL_HOME_ASSISTANT_ID = modelIdentity(homeAssistantModel);
+export const AI_MODEL_HOME_ASSISTANT_RESOURCE_NAME = homeAssistantModel.resourceName;
+export const AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT = homeAssistantModel.reasoningEffort;
+
+const embeddingModel = parseModelSettings(process.env.EMBEDDING_MODEL, "EMBEDDING_MODEL");
+export const EMBEDDING_MODEL = embeddingModel?.model ?? MODEL_CATALOG.embedding.model;
+export const EMBEDDING_MODEL_RESOURCE_NAME = regionalRouting ? undefined : embeddingModel?.resourceName;
+
+/** GPT Live voice deployment; client delegation uses the existing AI SDK models. */
+const liveModel: ModelSettings & { apiKey?: string } = useLegacyModels
+  ? parseModelSettings(process.env.AI_MODEL_LIVE, "AI_MODEL_LIVE") ?? MODEL_CATALOG.live
+  : MODEL_CATALOG.live;
+export const AI_MODEL_LIVE = liveModel.model;
+export const AI_MODEL_LIVE_RESOURCE_NAME = liveModel.resourceName;
+export const AI_MODEL_LIVE_API_KEY = liveModel.apiKey;
+if (AI_MODEL_LIVE_API_KEY) registerLogSecret(AI_MODEL_LIVE_API_KEY);
 export const GPT_LIVE_VOICE = process.env.GPT_LIVE_VOICE ?? "marin";
+
+/** Legacy native Realtime evaluation settings; browser voice uses GPT Live. */
+const realtimeModel = legacyTier("AI_MODEL_REALTIME");
+export const AI_MODEL_REALTIME = realtimeModel?.model;
+export const AI_MODEL_REALTIME_RESOURCE_NAME = realtimeModel?.resourceName;
+const transcribeModel = legacyTier("AI_MODEL_TRANSCRIBE");
+export const AI_MODEL_TRANSCRIBE = transcribeModel?.model ?? "whisper-1";
+export const AI_MODEL_TRANSCRIBE_RESOURCE_NAME = transcribeModel?.resourceName;
+export const AZURE_OPENAI_REALTIME_API_VERSION =
+  process.env.AZURE_OPENAI_REALTIME_API_VERSION ?? "2025-04-01-preview";
 
 // ============================================================================
 // User / Location

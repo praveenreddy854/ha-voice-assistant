@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_REASONING_EFFORT, USER_ADDRESS } from "./config";
+import { AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_REASONING_EFFORT, AI_MODEL_ADVANCED_RESOURCE_NAME, USER_ADDRESS } from "./config";
 import {
   executeHomeAssistantCapability,
   executeScheduledTaskCapability,
@@ -212,6 +212,7 @@ async function runTextRequest(options: TextAssistantRunOptions): Promise<TextAss
     maxIterations: 16,
     model: AI_MODEL_ADVANCED,
     reasoningEffort: AI_MODEL_ADVANCED_REASONING_EFFORT,
+    resourceName: AI_MODEL_ADVANCED_RESOURCE_NAME,
   });
   const session = loop.createSession(
     options.command,

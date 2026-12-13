@@ -1,6 +1,4 @@
 import dotenv from "dotenv";
-import { formatModelSettingsIdentity } from "../../modelSettings";
-import { MODEL_CATALOG } from "../../modelCatalog";
 import { setTimeout as delay } from "node:timers/promises";
 import { EvalStore } from "../store";
 import { installNetworkBoundary } from "../network";
@@ -10,11 +8,9 @@ import { ONLINE_REVIEW_INSTRUCTIONS } from "./quality";
 
 async function loadJudges(): Promise<OnlineJudges> {
   const settings = await import("../../config");
-  const { onlineJudge, onlineReviewer } = MODEL_CATALOG;
-  const judgeIdentity = formatModelSettingsIdentity(onlineJudge);
-  const reviewerIdentity = formatModelSettingsIdentity(onlineReviewer);
-  // Model calls only. No live tools, web fetches, or historical device replays.
-  installNetworkBoundary([onlineJudge, onlineReviewer].map(({ model }) => settings.foundryConnectionFor(model).hostname));
+  const { ONLINE_JUDGE: judgeIdentity, ONLINE_REVIEWER: reviewerIdentity } = settings;
+  const { evalModelHosts } = await import("../modelHosts");
+  installNetworkBoundary(evalModelHosts([judgeIdentity, reviewerIdentity]));
   const { createLlmJudge } = await import("../judge");
   return {
     judgeModel: judgeIdentity, reviewerModel: reviewerIdentity, primary: await createLlmJudge(judgeIdentity, [], ""),

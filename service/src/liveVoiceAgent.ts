@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_REASONING_EFFORT } from "./config";
+import { AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_RESOURCE_NAME, AI_MODEL_ADVANCED_REASONING_EFFORT } from "./config";
 import { createAgentLoop, type ToolDefinition } from "./agents/core/agentLoop";
 import { getPromptMemoryContext, recordMemoryInteraction } from "./memory";
 import { addEvent, addLLMStep, completeTrace, createTrace, trackToolResult, withTraceSession } from "./tracing/agentTraceStore";
@@ -58,6 +58,7 @@ async function runVoiceRequest(
   }));
   const loop = createAgentLoop({
     model: AI_MODEL_ADVANCED,
+    resourceName: AI_MODEL_ADVANCED_RESOURCE_NAME,
     reasoningEffort: AI_MODEL_ADVANCED_REASONING_EFFORT,
     maxIterations: LIVE_VOICE_MAX_ITERATIONS,
     // Voice replies, including async acknowledgements, use complete_task.
@@ -70,6 +71,7 @@ async function runVoiceRequest(
       finishReason: event.finishReason,
       requestModel: event.requestModel,
       reasoningEffort: event.reasoningEffort,
+      modelSettingsId: event.modelSettingsId,
       responseModel: event.responseModel,
       responseId: event.responseId,
       provider: event.provider,

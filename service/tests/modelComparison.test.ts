@@ -8,6 +8,8 @@ import { EvalStore } from "../src/evals/store";
 import { modelSettingsIdentity } from "../src/modelSettings";
 import type { AgentAdapter, Assessment, Judge } from "../src/evals/types";
 
+process.env.AZURE_OPENAI_RESOURCE_NAME = "comparison-default";
+
 const scenarios = ["first", "second"].map(id => ({ id, version: "1", request: id, expectations: "Fixture state determines fulfillment", initial: { clock: "fixed", count: 0 }, context: { task: id, target: "fixture", app: "fixture", startingState: "fixture" } }));
 const judge: Judge = async (assessment, groups) => {
   assert.equal(groups.length, 0, "Judge grouping context must not change after grading the first model");
@@ -83,4 +85,22 @@ test("comparisons respect an active portal job and never start a parallel worker
   await store.write("jobs", { id: "active", status: "queued", ownerPid: process.pid });
   await assert.rejects(compareModels({ agentId: "tv", baselineModel: "baseline", candidateModel: "candidate" }, store,
     { createAdapter: async model => adapter(model, []), judge, judgeModel: "judge", graderVersion: "grader" }, new AbortController().signal), /Another eval job/);
+}));
+
+test("CLI comparisons distinguish resource and effort settings without accepting credentials", async () => fixture(async store => {
+  const calls: string[] = [];
+  const dependencies = { createAdapter: async (model: string) => adapter(model, calls), judge, judgeModel: "judge", graderVersion: "grader" };
+  const baselineModel = '{"model":"shared","resourceName":"east","reasoningEffort":"low"}';
+  const candidateModel = '{"model":"shared","resourceName":"west","reasoningEffort":"high"}';
+  const compare = (candidate: string) => compareModels({
+    agentId: "tv", baselineModel, candidateModel: candidate, scenarioIds: ["first"],
+  }, store, dependencies, new AbortController().signal);
+  await assert.rejects(compareModels({
+    agentId: "tv", baselineModel: "shared",
+    candidateModel: JSON.stringify({ model: "shared", resourceName: "COMPARISON-DEFAULT" }),
+  }, store, dependencies, new AbortController().signal), /distinct/);
+  await assert.rejects(compare('{"resourceName":"EAST","reasoningEffort":"low","model":"shared"}'), /distinct/);
+  await assert.rejects(compare('{"model":"shared","apiKey":"secret"}'), /evaluation model/);
+  assert.equal((await compare(candidateModel)).status, "completed");
+  assert.deepEqual(calls, [baselineModel + ":first", candidateModel + ":first"]);
 }));

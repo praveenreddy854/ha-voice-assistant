@@ -5,7 +5,7 @@ import { runLiveVoiceAgent, type LiveVoiceTool } from "./liveVoiceAgent";
 import WebSocket, { WebSocketServer } from "ws";
 import {
   foundryConnectionFor,
-  AI_MODEL_LIVE,
+  AI_MODEL_LIVE, AI_MODEL_LIVE_RESOURCE_NAME, AI_MODEL_LIVE_API_KEY, AI_MODEL_ADVANCED_RESOURCE_NAME,
   AI_MODEL_ADVANCED,
   GPT_LIVE_VOICE,
   USER_ADDRESS,
@@ -853,8 +853,8 @@ export function setupRealtimeChatProxy(server: http.Server): void {
     pendingFollowUp = false;
     let liveConnection: ReturnType<typeof foundryConnectionFor>;
     try {
-      foundryConnectionFor(AI_MODEL_ADVANCED); // Live delegates reasoning to a separate deployment.
-      liveConnection = foundryConnectionFor(AI_MODEL_LIVE);
+      foundryConnectionFor(AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_RESOURCE_NAME); // Live delegates reasoning to a separate deployment.
+      liveConnection = foundryConnectionFor(AI_MODEL_LIVE, AI_MODEL_LIVE_RESOURCE_NAME, AI_MODEL_LIVE_API_KEY);
     } catch (error) {
       sendClient({ type: "error", message: error instanceof Error ? error.message : "Missing Foundry configuration." });
       clientWs.close();

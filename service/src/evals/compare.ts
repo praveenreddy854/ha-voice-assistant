@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { formatModelSettingsIdentity, isValidModelOverride, modelSettingsIdentity, parseModelSettings } from "../modelSettings";
-import { MODEL_CATALOG } from "../modelCatalog";
+import { formatModelSettingsIdentity, evalModelOverride, parseModelSettings } from "../modelSettings";
+import { regionForDeployment } from "../modelCatalog";
 import { EvalStore, digest, processIsRunning } from "./store";
 import { EvalRunner } from "./runner";
 import { getEvalAgent } from "./registry";
@@ -19,12 +19,17 @@ export interface ModelComparison {
 export async function compareModels(input: ComparisonInput, store: EvalStore, dependencies: {
   createAdapter(model: string): Promise<AgentAdapter>; judge: Judge; judgeModel: string; graderVersion: string;
 }, signal: AbortSignal): Promise<ModelComparison> {
-  if (![input.baselineModel, input.candidateModel].every(isValidModelOverride)) {
-    throw new Error("Choose two distinct valid model settings");
-  }
-  const baselineModel = modelSettingsIdentity(input.baselineModel);
-  const candidateModel = modelSettingsIdentity(input.candidateModel);
-  if (!baselineModel || !candidateModel || baselineModel === candidateModel) {
+  const baselineModel = evalModelOverride(input.baselineModel);
+  const candidateModel = evalModelOverride(input.candidateModel);
+  const config = await import("../config");
+  const effectiveIdentity = (value: string) => {
+    const settings = parseModelSettings(value)!;
+    const defaultResource = config.regionalRouting
+      ? process.env["AZURE_OPENAI_RESOURCE_NAME_" + regionForDeployment(settings.model).toUpperCase()]
+      : config.AZURE_OPENAI_RESOURCE_NAME;
+    return formatModelSettingsIdentity({ ...settings, resourceName: (settings.resourceName ?? defaultResource)?.trim().toLowerCase() });
+  };
+  if (effectiveIdentity(baselineModel) === effectiveIdentity(candidateModel)) {
     throw new Error("Choose two distinct valid model settings");
   }
   const repeats = input.repeats ?? 1;
@@ -85,12 +90,9 @@ if (require.main === module) {
     if (!baselineModel || !candidateModel) throw new Error("Usage: npm run eval:compare -- tv|scheduled_task|realtime baseline-deployment candidate-deployment [scenario-id ...]");
     const registration = getEvalAgent(agentId);
     const config = await import("../config");
-    const judgeIdentity = formatModelSettingsIdentity(MODEL_CATALOG.offlineJudge);
-    const modelHosts = [judgeIdentity, baselineModel, candidateModel].map(value => {
-      const settings = parseModelSettings(value);
-      if (!settings) throw new Error("Missing comparison model");
-      return config.foundryConnectionFor(settings.model).hostname;
-    });
+    const judgeIdentity = config.OFFLINE_JUDGE;
+    const { evalModelHosts } = await import("./modelHosts");
+    const modelHosts = evalModelHosts([judgeIdentity, baselineModel, candidateModel]);
     (await import("./network")).installNetworkBoundary(modelHosts);
     const { createLlmJudge, GRADER_VERSION } = await import("./judge");
     const controller = new AbortController();

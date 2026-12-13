@@ -3,7 +3,7 @@ import { generateText } from "ai";
 import { MODEL_CATALOG } from "./modelCatalog";
 import { outputTokenBudget, resolveModelSettings, reasoningSettings, samplingSettings, type ReasoningEffort } from "./modelSettings";
 import {
-  foundryConnectionFor,
+  foundryConnectionFor, EMBEDDING_MODEL_RESOURCE_NAME,
   AZURE_OPENAI_API_VERSION,
 } from "./config";
 
@@ -11,14 +11,14 @@ import {
 // Provider
 // ============================================================================
 
-function providerFor(model: string) {
-  const { apiKey, resourceName } = foundryConnectionFor(model);
+function providerFor(model: string, resourceNameOverride?: string) {
+  const { apiKey, resourceName } = foundryConnectionFor(model, resourceNameOverride);
   return createAzure({ apiKey, resourceName, apiVersion: AZURE_OPENAI_API_VERSION });
 }
 
-export const azureProvider = (model: string) => providerFor(model)(model);
+export const azureProvider = (model: string, resourceName?: string) => providerFor(model, resourceName)(model);
 // Existing embedding aliases use the resource assigned to the embedding role.
-export const azureEmbeddingModel = (model: string) => providerFor(MODEL_CATALOG.embedding.model).embeddingModel(model);
+export const azureEmbeddingModel = (model: string) => providerFor(MODEL_CATALOG.embedding.model, EMBEDDING_MODEL_RESOURCE_NAME).embeddingModel(model);
 
 // ============================================================================
 // Retry Helper
@@ -89,16 +89,17 @@ function completedText(result: { finishReason: string; text: string }): string {
  */
 export async function generateCompletion(params: {
   model: string;
+  resourceName?: string;
   reasoningEffort?: ReasoningEffort;
   messages: Array<{ role: string; content: string }>;
   maxTokens?: number;
   temperature?: number;
   abortSignal?: AbortSignal;
 }): Promise<string> {
-  const { model = "", reasoningEffort } = resolveModelSettings(params.model, params.reasoningEffort) ?? {};
+  const { model = "", resourceName, reasoningEffort } = resolveModelSettings(params.model, params.reasoningEffort) ?? {};
   return withRetry(async () => {
     const result = await generateText({
-      model: azureProvider(model),
+      model: azureProvider(model, params.resourceName ?? resourceName),
       messages: params.messages as any,
       abortSignal: params.abortSignal,
       maxOutputTokens: outputTokenBudget(model, params.maxTokens ?? 1000, reasoningEffort),
@@ -114,6 +115,7 @@ export async function generateCompletion(params: {
  */
 export async function generateJsonCompletion<T>(params: {
   model: string;
+  resourceName?: string;
   reasoningEffort?: ReasoningEffort;
   messages: Array<{ role: string; content: string }>;
   maxTokens?: number;
@@ -128,6 +130,7 @@ export async function generateJsonCompletion<T>(params: {
  */
 export async function generateVisionText(params: {
   model: string;
+  resourceName?: string;
   reasoningEffort?: ReasoningEffort;
   prompt: string;
   imageBase64: string;
@@ -135,10 +138,10 @@ export async function generateVisionText(params: {
   maxTokens?: number;
   temperature?: number;
 }): Promise<string> {
-  const { model = "", reasoningEffort } = resolveModelSettings(params.model, params.reasoningEffort) ?? {};
+  const { model = "", resourceName, reasoningEffort } = resolveModelSettings(params.model, params.reasoningEffort) ?? {};
   return withRetry(async () => {
     const result = await generateText({
-      model: azureProvider(model),
+      model: azureProvider(model, params.resourceName ?? resourceName),
       messages: [
         {
           role: "user",

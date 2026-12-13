@@ -232,6 +232,7 @@ export interface AgentDefinition {
   tools: ToolDefinition[];
   /** Azure deployment name or JSON model settings. Falls back to AI_MODEL_ADVANCED. */
   model?: string;
+  resourceName?: string;
   reasoningEffort?: ReasoningEffort;
   /** Maximum iterations before the orchestrator aborts. */
   maxIterations: number;

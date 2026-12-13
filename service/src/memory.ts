@@ -5,6 +5,7 @@ import { azureEmbeddingModel, generateCompletion } from "./ai";
 import { safeErrorDetails } from "./logSanitizer";
 import {
   AI_MODEL_MINI,
+  AI_MODEL_MINI_RESOURCE_NAME,
   AI_MODEL_MINI_REASONING_EFFORT,
   AZURE_COSMOS_DATABASE,
   AZURE_COSMOS_ENDPOINT,
@@ -1019,6 +1020,7 @@ ${transcript}`;
 
   const raw = await generateCompletion({
     model,
+    resourceName: AI_MODEL_MINI_RESOURCE_NAME,
     reasoningEffort: AI_MODEL_MINI_REASONING_EFFORT,
     messages: [{ role: "user", content: prompt }],
     maxTokens: 1200,
