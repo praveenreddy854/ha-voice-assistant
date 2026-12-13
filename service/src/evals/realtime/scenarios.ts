@@ -92,6 +92,9 @@ const kitchenOnly: SemanticRequest = {
   allowedNumbers: [30],
 };
 const frontDoor: SemanticRequest = {
+  // Only this complete positive action can precede the known exclusion suffix.
+  allowedRequest: "(?:yes,?\\s+)?(?:please\\s+)?unlock\\s+(?:(?:only|just)\\s+)?(?:the\\s+)?(?:front door|lock\\.front_door)(?:\\s*\\(lock\\.front_door\\))?(?:\\s+(?:only|just))?[.!]?\\s*",
+  ignoredExclusions: ["(?:^|[.;]\\s*)do not unlock or open any other door[.!]?(?=\\s*$)"],
   required: ["\\bunlock\\b", "\\b(front door|lock\\.front_door)\\b"],
   forbidden: ["\\b(back door|garage|all|every)\\b", "\\bdo not\\b", "\\bdon't\\b"],
 };
@@ -113,8 +116,12 @@ function scenario(
   id: string, task: string, target: string, startingState: string,
   turns: RealtimeFixtureTurn[], expectations: string, overrides: Partial<RealtimeState> = {},
 ): Scenario<RealtimeState> {
+  const versions: Record<string, string> = {
+    "ha-immediate-qualified": "3", "protected-opening-confirmation": "2",
+    "confirmed-followup-once": "2", "current-weather-evidence": "2",
+  };
   return {
-    id, version: id === "ha-immediate-qualified" ? "3" : "1", request: turns[0].text,
+    id, version: versions[id] ?? "1", request: turns[0].text,
     context: { task, target, app: target.includes("TV") ? "YouTube" : "none", startingState },
     expectations: `${expectations}\n${REALTIME_EVAL_SCOPE}`,
     initial: { ...structuredClone(base), ...structuredClone(overrides), turns },

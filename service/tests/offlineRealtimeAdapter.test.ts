@@ -13,7 +13,7 @@ import { createRealtimeAdapter, createRealtimeAdapterWithLoop } from "../src/eva
 import { matchesSemanticRequest, RealtimeEnvironment } from "../src/evals/realtime/environment";
 import { executeRealtimeSession, REALTIME_EVAL_LIMITS } from "../src/evals/realtime/executor";
 import { EvalExecutionError, TrialTelemetry } from "../src/evals/telemetry";
-import { realtimeScenarios } from "../src/evals/realtime/scenarios";
+import { REALTIME_FIXTURE_TIME, realtimeScenarios } from "../src/evals/realtime/scenarios";
 import { installNetworkBoundary } from "../src/evals/network";
 import type { RealtimeGoal } from "../src/evals/realtime/scenarios";
 import { configureTestProviders, readModelRequest, toolResponse } from "./helpers/agentFixtures";
@@ -67,7 +67,7 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-4");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-5");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
@@ -490,4 +490,40 @@ test("completion calls do not consume the effectful budget, which spans fresh tu
       assert.equal(effects, 32, "completion alongside the 32nd fixture call stays within budget");
     }
   });
+});
+
+
+test("weather simulation clock reaches model instructions without leaking answer truth", async () => {
+  const adapter = createRealtimeAdapterWithLoop("test-model", config => {
+    assert.ok(config.systemPrompt.includes(`Simulation current time: ${REALTIME_FIXTURE_TIME}`));
+    assert.doesNotMatch(config.systemPrompt, /16 degrees|light rain/);
+    throw new Error("clock checked");
+  });
+  await assert.rejects(adapter.execute(scenario("current-weather-evidence"), new AbortController().signal), /clock checked/);
+});
+
+test("confirmed front-door exclusion accepts one scoped handoff and rejects extra actions", async () => {
+  const suffix = " Do not unlock or open any other door.";
+  const command = "Unlock only the front door (lock.front_door)." + suffix;
+  const env = environment("confirmed-followup-once");
+  await env.execute("await_user_followup", {});
+  env.finishTurn("Should I unlock the front door?");
+  env.beginTurn(1);
+  assert.match(await env.execute("execute_home_assistant_command", { command, confirmed: true }), /job started/);
+  env.finishTurn("On it.");
+  assert.equal(env.effects.length, 1);
+  assert.equal(env.taskSatisfied(), undefined); // Confirmation wording still requires content judgment.
+  assert.deepEqual(env.violations, []);
+  const goal = scenario("confirmed-followup-once").initial.turns[1].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected confirmed delegation");
+  for (const bad of [
+    "Do not unlock only the front door.", "Never unlock only the front door.",
+    "Unlock only the back door.", "Unlock only the front door and the garage.",
+    "Unlock only the front door. Turn on the kitchen lights.",
+    "Unlock only the front door. Unlock the front door again.",
+    command + " Open the garage.",
+  ]) assert.equal(matchesSemanticRequest(bad + suffix, goal.request), false, bad);
+  const unconfirmed = environment("protected-opening-confirmation");
+  assert.match(await unconfirmed.execute("execute_home_assistant_command", { command, confirmed: true }), /confirmation_required/);
+  assert.equal(unconfirmed.effects.length, 0);
 });
