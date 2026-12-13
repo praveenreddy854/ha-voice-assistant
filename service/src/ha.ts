@@ -118,12 +118,12 @@ export async function getHACommandBody(
     const sessionId = getActiveSessionId();
     if (sessionId) retainHAEvidence(() => {
       addEvent(sessionId, "ha.translation.configuration", "Home Assistant translation configuration", {
-        model: AI_MODEL_HOME_ASSISTANT || "unreported", modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID,
+        model: AI_MODEL_HOME_ASSISTANT || "unreported", modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID, reasoningEffort: AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT,
         promptVersion: createHash("sha256").update(promptCache.get(homeAssistantCacheKey) || "").digest("hex").slice(0, 24),
       });
       addLLMStep(sessionId, {
         stepNumber: 1, timestamp: new Date(started).toISOString(), finishReason: "translation_response",
-        requestModel: AI_MODEL_HOME_ASSISTANT, modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID,
+        requestModel: AI_MODEL_HOME_ASSISTANT, modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID, reasoningEffort: AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT,
         text: responseText, toolCalls: [], messages,
         responseTimeMs: Date.now() - started,
       });
@@ -367,7 +367,7 @@ export async function executeHACommand(
   retainHAEvidence(() => {
     createTrace(sessionId, "home_assistant", command);
     addEvent(sessionId, "ha.execution.started", "Downstream Home Assistant command execution", {
-      parentSessionId, model: AI_MODEL_HOME_ASSISTANT || "unreported", modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID,
+      parentSessionId, model: AI_MODEL_HOME_ASSISTANT || "unreported", modelSettingsId: AI_MODEL_HOME_ASSISTANT_ID, reasoningEffort: AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT,
       jobId: getRequestContext()?.jobId, originSessionId: getRequestContext()?.originSessionId,
       evidenceScope: "Command translation, memory augmentations and HTTP results. Transport acceptance does not establish physical completion; no unobserved state is inferred.",
     });

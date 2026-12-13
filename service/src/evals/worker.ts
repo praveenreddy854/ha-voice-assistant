@@ -42,23 +42,20 @@ export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<
     await updateRecordedDailyOutcome(store, job);
     await store.queueRecordedAttempts(job);
     const config = await import("../config");
-    const judgeModel = process.env.OFFLINE_EVAL_JUDGE_MODEL || config.DEFAULT_EVAL_MODEL;
-    if (!judgeModel) throw new Error("Configure OFFLINE_EVAL_JUDGE_MODEL or AI_MODEL_ADVANCED");
+    const judgeIdentity = config.OFFLINE_JUDGE;
     const { evalModelHosts } = await import("./modelHosts");
-    const models: (string | undefined)[] = [judgeModel];
-    if (job.mode === "simulated") models.push(job.model || config.DEFAULT_EVAL_MODEL);
-    const hosts = evalModelHosts(models);
-    installNetworkBoundary(hosts, job.mode === "recorded" && registration.id === "tv" && config.AZURE_COSMOS_ENDPOINT ? new URL(config.AZURE_COSMOS_ENDPOINT).hostname : undefined);
+    const modelHosts = evalModelHosts(job.mode === "simulated" ? [judgeIdentity, job.model || config.DEFAULT_EVAL_MODEL] : [judgeIdentity]);
+    installNetworkBoundary(modelHosts, job.mode === "recorded" && registration.id === "tv" && config.AZURE_COSMOS_ENDPOINT ? new URL(config.AZURE_COSMOS_ENDPOINT).hostname : undefined);
     const [{ createLlmJudge, GRADER_VERSION }, { EvalRunner }, { calibrateJudge }] = await Promise.all([
       import("./judge"), import("./runner"), import("./references"),
     ]);
     const scenarios = await registration.scenarios();
-    const judge = await createLlmJudge(judgeModel, scenarios.map(s => s.context), "", process.env.OFFLINE_EVAL_JUDGE_MODEL ? undefined : config.AI_MODEL_ADVANCED_REASONING_EFFORT);
+    const judge = await createLlmJudge(judgeIdentity, scenarios.map(s => s.context));
     if (job.mode === "calibrate") {
-      const result = await calibrateJudge(store, judge, judgeModel, GRADER_VERSION, controller.signal, registration.id);
+      const result = await calibrateJudge(store, judge, judgeIdentity, GRADER_VERSION, controller.signal, registration.id);
       if (!result.passed) throw new Error("Judge disagreed with the selected agent's reference cases; inspect calibration results");
     } else {
-      const runner = new EvalRunner(store, judge, judgeModel, GRADER_VERSION);
+      const runner = new EvalRunner(store, judge, judgeIdentity, GRADER_VERSION);
       let batch: EvalBatch;
       if (job.mode === "recorded") {
         if (!job.sessionIds?.length) throw new Error("Select completed session IDs for recorded evaluation");
@@ -117,8 +114,12 @@ export function parseEvalArguments(args: string[]): Pick<EvalJob, "mode" | "agen
     else identifiers.push(arg);
   }
   const agentId = getEvalAgent(flags.get("--agent")).id;
-  const model = flags.has("--model") ? evalModelOverride(flags.get("--model")!) : undefined;
-  if (model && mode !== "simulated") throw new Error("A valid --model deployment is supported only for simulations");
+  let model = flags.get("--model");
+  if (model !== undefined) {
+    if (mode !== "simulated") throw new Error("The --model option is supported only for simulations");
+    try { model = evalModelOverride(model); }
+    catch { throw new Error("Provide a valid --model deployment or JSON model settings"); }
+  }
   if (mode === "calibrate" && identifiers.length) throw new Error("Judge calibration does not accept scenario or session IDs");
   if (mode === "recorded" && (!identifiers.length || identifiers.length > 100 || identifiers.some(id => !/^[a-zA-Z0-9_-]+$/.test(id)))) {
     throw new Error("Select 1 to 100 valid completed session IDs");

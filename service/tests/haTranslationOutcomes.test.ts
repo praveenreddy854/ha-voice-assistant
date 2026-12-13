@@ -10,6 +10,7 @@ test("translation refusals and clarification do not execute device requests", as
   process.env.AI_MODEL_HOME_ASSISTANT = JSON.stringify({
     model: "synthetic-translator", resourceName: "test-resource", reasoningEffort: "low",
   });
+  process.env.AZURE_OPENAI_RESOURCE_NAME = "test-resource";
   process.env.HOME_ASSISTANT_DEVICES = "test_camera";
   const sdk = new NodeSDK({ autoDetectResources: false, spanProcessors: [new SimpleSpanProcessor(telemetrySpanExporter)] });
   sdk.start();

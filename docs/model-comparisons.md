@@ -8,7 +8,7 @@ npm run eval:compare -- scheduled_task baseline-deployment candidate-deployment 
 npm run eval:compare -- tv baseline-deployment candidate-deployment youtube-launch-recovery telugu-fresh-search
 ```
 
-The comparison CLI and simulated `--model` flag also accept quoted JSON settings, for example `'{"model":"shared","resourceName":"text-east","reasoningEffort":"low"}'`. Keys stay in the server environment. HTTP submissions accept deployment names only, so clients cannot select an arbitrary Azure resource.
+The comparison CLI and simulated `--model` flag also accept quoted JSON settings, for example `'{"model":"shared","resourceName":"text-east","reasoningEffort":"low"}'`. Keys stay in the server environment. HTTP submissions accept deployment names and optional reasoning effort, so clients cannot select an arbitrary Azure resource.
 
 This command makes paid calls to both assessed models and the configured offline judge. It runs only simulated adapters, installs the existing model-only network boundary, and acquires the shared offline worker/submission locks. It never replays real devices, starts a parallel offline worker, or resumes paid work after interruption.
 

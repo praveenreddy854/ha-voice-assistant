@@ -1,20 +1,24 @@
 import { createAzure } from "@ai-sdk/azure";
 import { generateText } from "ai";
-import { parseModelSettings, reasoningSettings, samplingSettings, type ReasoningEffort } from "./modelSettings";
-import { AZURE_OPENAI_API_VERSION } from "./config";
-import { azureResource } from "./azureResource";
+import { MODEL_CATALOG } from "./modelCatalog";
+import { outputTokenBudget, resolveModelSettings, reasoningSettings, samplingSettings, type ReasoningEffort } from "./modelSettings";
+import {
+  foundryConnectionFor, EMBEDDING_MODEL_RESOURCE_NAME,
+  AZURE_OPENAI_API_VERSION,
+} from "./config";
 
-const providers = new Map<string, ReturnType<typeof createAzure>>();
+// ============================================================================
+// Provider
+// ============================================================================
 
-export function azureProviderFor(resourceOverride?: string) {
-  const { resourceName, apiKey } = azureResource(resourceOverride);
-  let provider = providers.get(resourceName);
-  if (!provider) {
-    provider = createAzure({ apiKey, resourceName, apiVersion: AZURE_OPENAI_API_VERSION });
-    providers.set(resourceName, provider);
-  }
-  return provider;
+function providerFor(model: string, resourceNameOverride?: string) {
+  const { apiKey, resourceName } = foundryConnectionFor(model, resourceNameOverride);
+  return createAzure({ apiKey, resourceName, apiVersion: AZURE_OPENAI_API_VERSION });
 }
+
+export const azureProvider = (model: string, resourceName?: string) => providerFor(model, resourceName)(model);
+// Existing embedding aliases use the resource assigned to the embedding role.
+export const azureEmbeddingModel = (model: string) => providerFor(MODEL_CATALOG.embedding.model, EMBEDDING_MODEL_RESOURCE_NAME).embeddingModel(model);
 
 // ============================================================================
 // Retry Helper
@@ -73,6 +77,13 @@ async function withRetry<T>(
 // Core Functions
 // ============================================================================
 
+function completedText(result: { finishReason: string; text: string }): string {
+  if (result.finishReason === "length") {
+    throw new Error("Model response was truncated at the output token limit");
+  }
+  return result.text;
+}
+
 /**
  * Generate a plain text completion.
  */
@@ -85,18 +96,17 @@ export async function generateCompletion(params: {
   temperature?: number;
   abortSignal?: AbortSignal;
 }): Promise<string> {
-  const model = parseModelSettings(params.model);
-  const reasoningEffort = params.reasoningEffort ?? model?.reasoningEffort;
+  const { model = "", resourceName, reasoningEffort } = resolveModelSettings(params.model, params.reasoningEffort) ?? {};
   return withRetry(async () => {
     const result = await generateText({
-      model: azureProviderFor(params.resourceName ?? model?.resourceName)(model?.model ?? ""),
+      model: azureProvider(model, params.resourceName ?? resourceName),
       messages: params.messages as any,
       abortSignal: params.abortSignal,
-      maxOutputTokens: params.maxTokens ?? 1000,
+      maxOutputTokens: outputTokenBudget(model, params.maxTokens ?? 1000, reasoningEffort),
       ...reasoningSettings(reasoningEffort),
-      ...samplingSettings(model?.model ?? "", params.temperature, reasoningEffort),
+      ...samplingSettings(model, params.temperature, reasoningEffort),
     });
-    return result.text;
+    return completedText(result);
   }, 2, 500, params.abortSignal);
 }
 
@@ -128,11 +138,10 @@ export async function generateVisionText(params: {
   maxTokens?: number;
   temperature?: number;
 }): Promise<string> {
-  const model = parseModelSettings(params.model);
-  const reasoningEffort = params.reasoningEffort ?? model?.reasoningEffort;
+  const { model = "", resourceName, reasoningEffort } = resolveModelSettings(params.model, params.reasoningEffort) ?? {};
   return withRetry(async () => {
     const result = await generateText({
-      model: azureProviderFor(params.resourceName ?? model?.resourceName)(model?.model ?? ""),
+      model: azureProvider(model, params.resourceName ?? resourceName),
       messages: [
         {
           role: "user",
@@ -150,10 +159,10 @@ export async function generateVisionText(params: {
           ],
         },
       ],
-      maxOutputTokens: params.maxTokens ?? 500,
+      maxOutputTokens: outputTokenBudget(model, params.maxTokens ?? 500, reasoningEffort),
       ...reasoningSettings(reasoningEffort),
-      ...samplingSettings(model?.model ?? "", params.temperature, reasoningEffort),
+      ...samplingSettings(model, params.temperature, reasoningEffort),
     });
-    return result.text;
+    return completedText(result);
   });
 }

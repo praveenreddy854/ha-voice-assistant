@@ -29,7 +29,8 @@ function proxyFixture(run = async (..._args: any[]): Promise<string> => "Done.")
   let tvCallbacks: Message = {};
   const stubs: Record<string, unknown> = {
     ws: Object.assign(Socket, { WebSocketServer: SocketServer }),
-    "../src/config": { AI_MODEL_LIVE: "test-live", AI_MODEL_LIVE_RESOURCE_NAME: "voice-resource", AI_MODEL_LIVE_API_KEY: "live-only-key", AI_MODEL_ADVANCED: "test-advanced", GPT_LIVE_VOICE: "marin", AZURE_OPENAI_RESOURCE_NAME: "test-resource", AZURE_OPENAI_API_KEY: "test-key" },
+    "../src/config": { AI_MODEL_LIVE: "test-live", AI_MODEL_ADVANCED: "test-advanced", GPT_LIVE_VOICE: "marin",
+      foundryConnectionFor: (model: string) => ({ hostname: `${model}.openai.azure.com`, apiKey: `${model}-key` }) },
     "../src/tvJobManager": { startTvAgentJob: (_prompt: string, callbacks: Message) => { tvCallbacks = callbacks; return { jobId: "tv-job" }; } },
     "../src/activeRunManager": { getActiveRun: () => undefined },
     "../src/tracing": { getTracer: () => ({ startSpan: () => ({ setAttribute() {}, end() {} }) }) },
@@ -76,10 +77,9 @@ function cleanup(fixture: ReturnType<typeof proxyFixture>) {
 test("GPT Live starts with client delegation and no managed backend model", () => {
   const fixture = proxyFixture();
   const { azure } = fixture;
-  assert.equal(new URL(azure.url!).hostname, "voice-resource.openai.azure.com");
-  assert.equal(azure.options?.headers["api-key"], "live-only-key");
-  assert.ok(!JSON.stringify(azure.sent).includes("live-only-key"));
   assert.equal(new URL(azure.url!).pathname, "/openai/v1/live/sessions");
+  assert.equal(new URL(azure.url!).hostname, "test-live.openai.azure.com");
+  assert.equal(azure.options?.headers["api-key"], "test-live-key");
   assert.equal(new URL(azure.url!).search, "");
   const start = azure.sent[0];
   assert.equal(start.type, "session.start");
@@ -299,6 +299,32 @@ test("Live startup errors reach the browser", () => {
   fixture.azure.receive({ type: "error", error: { message: "Deployment not found" } });
   assert.deepEqual(fixture.client.sent, [{ type: "error", message: "Deployment not found" }]);
   cleanup(fixture);
+});
+
+test("Live provider, event and connection errors redact Foundry credentials before reaching the browser", t => {
+  const fixture = proxyFixture();
+  t.after(() => cleanup(fixture));
+  const key = "synthetic/key+value";
+  for (const [name, value] of Object.entries({
+    AZURE_OPENAI_RESOURCE_NAME_EUS2: "Private-Voice",
+    AZURE_OPENAI_API_KEY_EUS2: key,
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+
+  fixture.azure.receive({ type: "error", error: { message: `Invalid key for Private-Voice: ${key}` } });
+  fixture.azure.emit("message", { toString() { throw new Error(`Decode failed: ${encodeURIComponent(key)}`); } });
+  fixture.azure.emit("error", new Error("getaddrinfo ENOTFOUND test-live.openai.azure.com"));
+  assert.deepEqual(fixture.client.sent, [
+    { type: "error", message: "Invalid key for [REDACTED]: [REDACTED]" },
+    { type: "error", message: "Decode failed: [REDACTED]" },
+    { type: "error", message: "GPT Live connection error: getaddrinfo ENOTFOUND [REDACTED].openai.azure.com" },
+  ]);
 });
 
 test("input transcript fragments are grouped for display rather than treated as commands", (t) => {

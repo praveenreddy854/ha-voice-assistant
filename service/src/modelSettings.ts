@@ -49,12 +49,33 @@ export function modelIdentity({ model, resourceName, reasoningEffort }: ModelSet
   return resourceName || reasoningEffort ? JSON.stringify({ model, resourceName, reasoningEffort }) : model;
 }
 
-/** Trusted CLI overrides may specify a resource. HTTP submissions remain deployment-only. */
+/** Trusted CLI overrides may specify a resource. HTTP submissions cannot override the resource. */
 export function evalModelOverride(value: string): string {
   const settings = parseModelSettings(value, "evaluation model");
   if (!settings || !/^[a-zA-Z0-9._-]+$/.test(settings.model)) throw new Error("Invalid evaluation deployment");
   if (settings.resourceName) settings.resourceName = settings.resourceName.toLowerCase();
   return modelIdentity(settings);
+}
+
+/** Eval overrides must resolve to an Azure deployment identifier. */
+export function isValidModelOverride(value: string): boolean {
+  try {
+    const settings = parseModelSettings(value);
+    return !!settings && !settings.resourceName && /^[a-zA-Z0-9._-]+$/.test(settings.model);
+  } catch { return false; }
+}
+
+export function resolveModelSettings(value: string | undefined, reasoningEffort?: ReasoningEffort, setting = "model"): ModelSettings | undefined {
+  const settings = parseModelSettings(value, setting);
+  if (!settings) return undefined;
+  return { ...settings, reasoningEffort: reasoningEffort ?? settings.reasoningEffort };
+}
+
+export const formatModelSettingsIdentity = modelIdentity;
+
+export function modelSettingsIdentity(value: string | undefined, reasoningEffort?: ReasoningEffort, setting = "model"): string | undefined {
+  const settings = resolveModelSettings(value, reasoningEffort, setting);
+  return settings && formatModelSettingsIdentity(settings);
 }
 
 export function reasoningSettings(reasoningEffort?: ReasoningEffort) {
@@ -65,12 +86,19 @@ export function reasoningSettings(reasoningEffort?: ReasoningEffort) {
   };
 }
 
-// Match the installed OpenAI provider's reasoning-family defaults. Chat variants
-// keep sampling support; Azure deployment aliases without a known family retain
-// their caller-supplied settings.
-export function samplingSettings(model: string, temperature?: number, reasoningEffort?: ReasoningEffort): { temperature?: number } {
+// Only infer reasoning from known families; GPT chat variants have smaller output caps.
+function isReasoningModel(model: string): boolean {
   const gpt = /^gpt-(\d+)(?:\.\d+)?(?:-(.+))?$/.exec(model);
-  const chat = /^gpt-\d+-chat(?:-|$)/.test(model);
-  const reasoning = /^o\d+(?:-|$)/.test(model) || (!!gpt && Number(gpt[1]) >= 5 && !chat);
-  return temperature != null && !reasoning && reasoningEffort === undefined ? { temperature } : {};
+  const chat = /^chat(?:-|$)/.test(gpt?.[2] ?? "");
+  return /^o\d+(?:-|$)/.test(model) || (!!gpt && Number(gpt[1]) >= 5 && !chat);
+}
+
+export function samplingSettings(model: string, temperature?: number, reasoningEffort?: ReasoningEffort): { temperature?: number } {
+  return temperature != null && !isReasoningModel(model) && reasoningEffort === undefined ? { temperature } : {};
+}
+
+export function outputTokenBudget(model: string, visibleTokens: number, reasoningEffort?: ReasoningEffort): number {
+  const usesReasoning = reasoningEffort === undefined ? isReasoningModel(model) : reasoningEffort !== "none";
+  // Azure counts hidden reasoning against the same cap and recommends 25K of headroom.
+  return usesReasoning ? visibleTokens + 25_000 : visibleTokens;
 }

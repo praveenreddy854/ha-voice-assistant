@@ -111,6 +111,7 @@ function getOrCreateLoop(def: AgentDefinition): AgentLoop {
             timestamp: new Date().toISOString(),
             finishReason: event.finishReason,
             requestModel: event.requestModel,
+            reasoningEffort: event.reasoningEffort,
             modelSettingsId: event.modelSettingsId,
             responseModel: event.responseModel,
             responseId: event.responseId,

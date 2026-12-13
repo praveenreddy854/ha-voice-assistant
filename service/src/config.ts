@@ -1,6 +1,8 @@
+import { MODEL_CATALOG, regionForDeployment } from "./modelCatalog";
+import { azureResource, defaultResourceName } from "./azureResource";
 import dotenv from "dotenv";
 import { registerLogSecret } from "./logSanitizer";
-import { modelIdentity, parseModelSettings } from "./modelSettings";
+import { type ModelSettings, modelIdentity, parseModelSettings } from "./modelSettings";
 
 dotenv.config();
 
@@ -10,15 +12,7 @@ dotenv.config();
 
 export const AZURE_OPENAI_API_KEY = process.env.AZURE_OPENAI_API_KEY;
 
-function extractResourceName(endpoint?: string): string | undefined {
-  if (!endpoint) return undefined;
-  const match = endpoint.match(/https?:\/\/([^.]+)\.openai\.azure\.com/);
-  return match?.[1];
-}
-
-export const AZURE_OPENAI_RESOURCE_NAME =
-  process.env.AZURE_OPENAI_RESOURCE_NAME ??
-  extractResourceName(process.env.AZURE_OPENAI_ENDPOINT);
+export const AZURE_OPENAI_RESOURCE_NAME = defaultResourceName();
 
 export const AZURE_OPENAI_API_VERSION =
   process.env.AZURE_OPENAI_API_VERSION ?? "2025-01-01-preview";
@@ -27,50 +21,84 @@ export const AZURE_OPENAI_API_VERSION =
 // Three-Tier Model System
 // ============================================================================
 
-/** Nano: simple JSON extraction */
-const nanoModel = parseModelSettings(process.env.AI_MODEL_NANO, "AI_MODEL_NANO");
-export const AI_MODEL_NANO = nanoModel?.model;
-export const AI_MODEL_NANO_RESOURCE_NAME = nanoModel?.resourceName;
-export const AI_MODEL_NANO_REASONING_EFFORT = nanoModel?.reasoningEffort;
+// A partial regional configuration must fail on the affected route, never cross regions.
+export const regionalRouting = ["EUS", "EUS2"].some(region =>
+  process.env["AZURE_OPENAI_RESOURCE_NAME_" + region]?.trim() || process.env["AZURE_OPENAI_API_KEY_" + region]?.trim());
+const useLegacyModels = !regionalRouting;
 
-/** Mini: HA commands, vision helpers */
-const miniModel = parseModelSettings(process.env.AI_MODEL_MINI, "AI_MODEL_MINI") ?? nanoModel;
-export const AI_MODEL_MINI = miniModel?.model;
-export const AI_MODEL_MINI_RESOURCE_NAME = miniModel?.resourceName;
-export const AI_MODEL_MINI_REASONING_EFFORT = miniModel?.reasoningEffort;
+export function foundryConnectionFor(model: string, override?: string, keyOverride?: string) {
+  if (!regionalRouting || override) {
+    const connection = azureResource(override, keyOverride);
+    return { ...connection, hostname: connection.resourceName + ".openai.azure.com" };
+  }
+  const suffix = regionForDeployment(model).toUpperCase();
+  const resourceVar = `AZURE_OPENAI_RESOURCE_NAME_${suffix}`;
+  const keyVar = `AZURE_OPENAI_API_KEY_${suffix}`;
+  const resourceName = process.env[resourceVar]?.trim();
+  const apiKey = process.env[keyVar]?.trim();
+  if (!resourceName || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(resourceName)) {
+    throw new Error(`Configure ${resourceVar} with an Azure resource name, not a URL`);
+  }
+  if (!apiKey) throw new Error(`Configure ${keyVar} for this Foundry region`);
+  return { resourceName, apiKey, hostname: `${resourceName.toLowerCase()}.openai.azure.com` };
+}
 
-/** Advanced: agent loops (TV agent, navigation, typing) */
-const advancedModel = parseModelSettings(process.env.AI_MODEL_ADVANCED, "AI_MODEL_ADVANCED") ?? miniModel;
-export const AI_MODEL_ADVANCED = advancedModel?.model;
-export const AI_MODEL_ADVANCED_RESOURCE_NAME = advancedModel?.resourceName;
-export const AI_MODEL_ADVANCED_REASONING_EFFORT = advancedModel?.reasoningEffort;
+// Inherit only explicit overrides. A missing tier still gets its own catalog default.
+function legacyTier(name: string) {
+  return useLegacyModels ? parseModelSettings(process.env[name], name) : undefined;
+}
+const nanoOverride = legacyTier("AI_MODEL_NANO");
+const miniOverride = legacyTier("AI_MODEL_MINI") ?? nanoOverride;
+const advancedOverride = legacyTier("AI_MODEL_ADVANCED") ?? miniOverride;
+const nanoModel: ModelSettings = nanoOverride ?? MODEL_CATALOG.nano;
+const miniModel: ModelSettings = miniOverride ?? MODEL_CATALOG.mini;
+const advancedModel: ModelSettings = advancedOverride ?? MODEL_CATALOG.advanced;
+const homeAssistantModel: ModelSettings = legacyTier("AI_MODEL_HOME_ASSISTANT") ?? advancedOverride ?? MODEL_CATALOG.homeAssistant;
+
+export const AI_MODEL_NANO = nanoModel.model;
+export const AI_MODEL_NANO_RESOURCE_NAME = nanoModel.resourceName;
+export const AI_MODEL_NANO_REASONING_EFFORT = nanoModel.reasoningEffort;
+
+export const AI_MODEL_MINI = miniModel.model;
+export const AI_MODEL_MINI_RESOURCE_NAME = miniModel.resourceName;
+export const AI_MODEL_MINI_REASONING_EFFORT = miniModel.reasoningEffort;
+
+export const AI_MODEL_ADVANCED = advancedModel.model;
+export const AI_MODEL_ADVANCED_RESOURCE_NAME = advancedModel.resourceName;
+export const AI_MODEL_ADVANCED_REASONING_EFFORT = advancedModel.reasoningEffort;
 // Keep evaluation cohorts distinct when the inherited resource or reasoning effort changes.
-export const DEFAULT_EVAL_MODEL = advancedModel && modelIdentity(advancedModel);
+export const DEFAULT_EVAL_MODEL = modelIdentity(advancedModel);
+export const OFFLINE_JUDGE = useLegacyModels
+  ? process.env.OFFLINE_EVAL_JUDGE_MODEL || DEFAULT_EVAL_MODEL : modelIdentity(MODEL_CATALOG.offlineJudge);
+export const ONLINE_JUDGE = useLegacyModels
+  ? process.env.ONLINE_EVAL_JUDGE_MODEL || OFFLINE_JUDGE : modelIdentity(MODEL_CATALOG.onlineJudge);
+export const ONLINE_REVIEWER = useLegacyModels
+  ? process.env.ONLINE_EVAL_REVIEW_MODEL || ONLINE_JUDGE : modelIdentity(MODEL_CATALOG.onlineReviewer);
 
-/** Device-command translation needs the same intent fidelity as voice reasoning. */
-const homeAssistantModel = parseModelSettings(process.env.AI_MODEL_HOME_ASSISTANT, "AI_MODEL_HOME_ASSISTANT") ?? advancedModel;
-export const AI_MODEL_HOME_ASSISTANT = homeAssistantModel?.model;
-export const AI_MODEL_HOME_ASSISTANT_ID = homeAssistantModel && modelIdentity(homeAssistantModel);
-export const AI_MODEL_HOME_ASSISTANT_RESOURCE_NAME = homeAssistantModel?.resourceName;
-export const AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT = homeAssistantModel?.reasoningEffort;
+export const AI_MODEL_HOME_ASSISTANT = homeAssistantModel.model;
+export const AI_MODEL_HOME_ASSISTANT_ID = modelIdentity(homeAssistantModel);
+export const AI_MODEL_HOME_ASSISTANT_RESOURCE_NAME = homeAssistantModel.resourceName;
+export const AI_MODEL_HOME_ASSISTANT_REASONING_EFFORT = homeAssistantModel.reasoningEffort;
 
 const embeddingModel = parseModelSettings(process.env.EMBEDDING_MODEL, "EMBEDDING_MODEL");
-export const EMBEDDING_MODEL = embeddingModel?.model ?? "text-embedding-ada-002";
-export const EMBEDDING_MODEL_RESOURCE_NAME = embeddingModel?.resourceName;
+export const EMBEDDING_MODEL = embeddingModel?.model ?? MODEL_CATALOG.embedding.model;
+export const EMBEDDING_MODEL_RESOURCE_NAME = regionalRouting ? undefined : embeddingModel?.resourceName;
 
 /** GPT Live voice deployment; client delegation uses the existing AI SDK models. */
-const liveModel = parseModelSettings(process.env.AI_MODEL_LIVE, "AI_MODEL_LIVE");
-export const AI_MODEL_LIVE = liveModel?.model ?? "gpt-live-1";
-export const AI_MODEL_LIVE_RESOURCE_NAME = liveModel?.resourceName;
-export const AI_MODEL_LIVE_API_KEY = liveModel?.apiKey;
+const liveModel: ModelSettings & { apiKey?: string } = useLegacyModels
+  ? parseModelSettings(process.env.AI_MODEL_LIVE, "AI_MODEL_LIVE") ?? MODEL_CATALOG.live
+  : MODEL_CATALOG.live;
+export const AI_MODEL_LIVE = liveModel.model;
+export const AI_MODEL_LIVE_RESOURCE_NAME = liveModel.resourceName;
+export const AI_MODEL_LIVE_API_KEY = liveModel.apiKey;
 if (AI_MODEL_LIVE_API_KEY) registerLogSecret(AI_MODEL_LIVE_API_KEY);
 export const GPT_LIVE_VOICE = process.env.GPT_LIVE_VOICE ?? "marin";
 
 /** Legacy native Realtime evaluation settings; browser voice uses GPT Live. */
-const realtimeModel = parseModelSettings(process.env.AI_MODEL_REALTIME, "AI_MODEL_REALTIME");
+const realtimeModel = legacyTier("AI_MODEL_REALTIME");
 export const AI_MODEL_REALTIME = realtimeModel?.model;
 export const AI_MODEL_REALTIME_RESOURCE_NAME = realtimeModel?.resourceName;
-const transcribeModel = parseModelSettings(process.env.AI_MODEL_TRANSCRIBE, "AI_MODEL_TRANSCRIBE");
+const transcribeModel = legacyTier("AI_MODEL_TRANSCRIBE");
 export const AI_MODEL_TRANSCRIBE = transcribeModel?.model ?? "whisper-1";
 export const AI_MODEL_TRANSCRIBE_RESOURCE_NAME = transcribeModel?.resourceName;
 export const AZURE_OPENAI_REALTIME_API_VERSION =

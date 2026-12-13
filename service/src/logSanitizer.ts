@@ -6,18 +6,33 @@ export function registerLogSecret(secret: string): void {
 
 // Keep provider errors and ffmpeg diagnostics useful without retaining credentials.
 export function redactLogText(text: string): string {
-  let safe = text.replace(/\b([a-z][a-z\d+.-]*:\/\/)[^\s]*@/gi, '$1[REDACTED]@')
+  const safe = text.replace(/\b([a-z][a-z\d+.-]*:\/\/)[^\s]*@/gi, '$1[REDACTED]@')
     .replace(/\bBearer\s+[^\s,;"']+/gi, 'Bearer [REDACTED]');
+  const variants = new Set<string>();
+  for (const secret of extraSecrets) {
+    variants.add(secret);
+    variants.add(encodeURIComponent(secret));
+  }
   const azureKeys = Object.keys(process.env).filter(key => /^AZURE_OPENAI_API_KEY(?:_|$)/.test(key));
-  const names = ['RTSP_PASSWORD', 'RTSP_USERNAME', 'HOME_ASSISTANT_TOKEN'];
-  const azureSecrets = azureKeys.flatMap(key => [process.env[key], process.env[key]?.trim()]);
-  for (const secret of [...extraSecrets, ...azureSecrets, ...names.map(name => process.env[name])]) {
+  for (const name of [...azureKeys, 'RTSP_PASSWORD', 'RTSP_USERNAME',
+    'AZURE_OPENAI_RESOURCE_NAME_EUS', 'AZURE_OPENAI_RESOURCE_NAME_EUS2', 'HOME_ASSISTANT_TOKEN']) {
+    const secret = process.env[name];
     if (!secret) continue;
-    for (const value of new Set([secret, encodeURIComponent(secret)])) {
-      safe = safe.split(value).join('[REDACTED]');
+    const values = [secret];
+    if (name.startsWith('AZURE_OPENAI_')) values.push(secret.trim());
+    if (name.startsWith('AZURE_OPENAI_RESOURCE_NAME_')) values.push(secret.trim().toLowerCase());
+    for (const value of values) {
+      if (!value) continue;
+      variants.add(value);
+      variants.add(encodeURIComponent(value));
     }
   }
-  return safe;
+  if (!variants.size) return safe;
+  const pattern = [...variants]
+    .sort((a, b) => b.length - a.length)
+    .map(value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  return safe.replace(new RegExp(pattern, 'g'), '[REDACTED]');
 }
 
 export function safeErrorDetails(error: unknown): { message: string; statusCode?: number } {

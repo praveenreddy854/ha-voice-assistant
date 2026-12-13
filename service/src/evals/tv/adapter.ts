@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import { modelSettingsIdentity } from "../../modelSettings";
 import path from "node:path";
 import type { AgentAdapter, Assessment, Scenario } from "../types";
 import { digest } from "../store";
@@ -24,7 +25,7 @@ export async function createTvAdapter(modelOverride?: string): Promise<AgentAdap
   const skills = await readSkills(path.join(__dirname, "../../agents/tv/skills"));
   const systemPrompt = `${constants.TV_AGENT_INSTRUCTIONS}\n\n${memory.AGENT_MEMORY_SYSTEM_INSTRUCTIONS}`;
   const tools = [...TV_TOOLS, ...buildMemoryToolDefinitions("tv")].map(({ type, function: contract }) => ({ type, function: contract }));
-  const model = modelOverride || DEFAULT_EVAL_MODEL;
+  const model = modelSettingsIdentity(modelOverride || DEFAULT_EVAL_MODEL);
   if (!model) throw new Error("Configure AI_MODEL_ADVANCED before running evals");
   const promptVersion = digest({ systemPrompt, skills, tools: tools.map(t => ({ name: t.function.name, description: t.function.description, schema: t.function.inputSchema?.toJSONSchema() })) });
   return { id: "tv", version: "tv-simulator-1", scenarios: tvScenarios, model, promptVersion,

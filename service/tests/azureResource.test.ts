@@ -4,6 +4,12 @@ import { configureTestProviders } from "./helpers/agentFixtures";
 import { parseModelSettings } from "../src/modelSettings";
 
 configureTestProviders();
+for (const suffix of ["EUS", "EUS2"]) {
+  delete process.env["AZURE_OPENAI_RESOURCE_NAME_" + suffix];
+  delete process.env["AZURE_OPENAI_API_KEY_" + suffix];
+}
+process.env.AZURE_OPENAI_RESOURCE_NAME = "test-resource";
+process.env.AZURE_OPENAI_API_KEY = "test-key";
 process.env.AI_MODEL_NANO = "shared";
 process.env.AI_MODEL_MINI = '{"model":"shared","resourceName":"mini-east","reasoningEffort":"low"}';
 process.env.AI_MODEL_ADVANCED = "";

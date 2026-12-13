@@ -1,14 +1,12 @@
 import http from "http";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { redactLogText } from "./logSanitizer";
 import { LiveDelegationController, type VoiceHistoryItem } from "./liveDelegation";
 import { runLiveVoiceAgent, type LiveVoiceTool } from "./liveVoiceAgent";
 import WebSocket, { WebSocketServer } from "ws";
-import { redactLogText } from "./logSanitizer";
-import { azureResource } from "./azureResource";
 import {
-  AI_MODEL_LIVE_RESOURCE_NAME,
-  AI_MODEL_LIVE_API_KEY,
-  AI_MODEL_LIVE,
+  foundryConnectionFor,
+  AI_MODEL_LIVE, AI_MODEL_LIVE_RESOURCE_NAME, AI_MODEL_LIVE_API_KEY, AI_MODEL_ADVANCED_RESOURCE_NAME,
   AI_MODEL_ADVANCED,
   GPT_LIVE_VOICE,
   USER_ADDRESS,
@@ -67,6 +65,12 @@ function sendClient(payload: JsonRecord): void {
   if (delivery) { delivery.client(payload); return; }
   if (!isClientActive()) return;
   activeClientWs?.send(JSON.stringify(payload));
+}
+
+function sendClientError(message: string): void {
+  // Legacy resource overrides can also appear in DNS errors.
+  const safe = redactLogText(message).replace(/\b[a-z0-9-]+(?=\.openai\.azure\.com\b)/gi, "[REDACTED]");
+  sendClient({ type: "error", message: safe });
 }
 
 function sendAzure(payload: JsonRecord): void {
@@ -640,9 +644,9 @@ Delegate answers to a pending clarification or confirmation to the application, 
 Only the application can accept commands, confirm actions, or report their outcome. Do not acknowledge acceptance before its result arrives.
 User and assistant transcript fragments can overlap; do not interpret each fragment as a completed turn.`;
 
-function connectAzure({ resourceName, apiKey }: ReturnType<typeof azureResource>, onReady: () => void): void {
+function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionFor>, onReady: () => void): void {
   const ws = new WebSocket(
-    `wss://${resourceName}.openai.azure.com/openai/v1/live/sessions`,
+    `wss://${hostname}/openai/v1/live/sessions`,
     { headers: { "api-key": apiKey } }
   );
   azureWs = ws;
@@ -807,15 +811,15 @@ function connectAzure({ resourceName, apiKey }: ReturnType<typeof azureResource>
           ws.close();
           break;
         case "error":
-          sendClient({ type: "error", message: redactLogText(event.error?.message || "GPT Live API error") });
+          sendClientError(typeof event.error?.message === "string" && event.error.message ? event.error.message : "GPT Live API error");
           break;
       }
     } catch (error) {
-      sendClient({ type: "error", message: error instanceof Error ? redactLogText(error.message) : "GPT Live event failed" });
+      sendClientError(error instanceof Error ? error.message : "GPT Live event failed");
     }
   });
   ws.on("error", (error) => {
-    if (current()) sendClient({ type: "error", message: `GPT Live connection error: ${redactLogText(error.message)}` });
+    if (current()) sendClientError(`GPT Live connection error: ${error.message}`);
   });
   ws.on("close", () => {
     delegations.dispose();
@@ -854,16 +858,16 @@ export function setupRealtimeChatProxy(server: http.Server): void {
     activeClientWs = clientWs;
     fullTranscript = "";
     pendingFollowUp = false;
-    let liveResource: ReturnType<typeof azureResource>;
+    let liveConnection: ReturnType<typeof foundryConnectionFor>;
     try {
-      if (!AI_MODEL_ADVANCED) throw new Error("Configure AI_MODEL_ADVANCED for GPT Live.");
-      liveResource = azureResource(AI_MODEL_LIVE_RESOURCE_NAME, AI_MODEL_LIVE_API_KEY);
+      foundryConnectionFor(AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_RESOURCE_NAME); // Live delegates reasoning to a separate deployment.
+      liveConnection = foundryConnectionFor(AI_MODEL_LIVE, AI_MODEL_LIVE_RESOURCE_NAME, AI_MODEL_LIVE_API_KEY);
     } catch (error) {
-      sendClient({ type: "error", message: (error as Error).message });
+      sendClientError(error instanceof Error ? error.message : "Missing Foundry configuration.");
       clientWs.close();
       return;
     }
-    connectAzure(liveResource, () => sendClient({ type: "session_ready" }));
+    connectAzure(liveConnection, () => sendClient({ type: "session_ready" }));
     clientWs.on("message", async (data) => {
       if (activeClientWs !== clientWs) return;
       try {
@@ -888,7 +892,7 @@ export function setupRealtimeChatProxy(server: http.Server): void {
           }
         }
       } catch (error) {
-        sendClient({ type: "error", message: error instanceof Error ? error.message : "Invalid client message" });
+        sendClientError(error instanceof Error ? error.message : "Invalid client message");
       }
     });
     const disconnect = () => {

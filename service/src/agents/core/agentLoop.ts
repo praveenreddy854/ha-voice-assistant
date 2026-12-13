@@ -26,7 +26,7 @@ import type {
 import type { z } from "zod";
 import { AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_RESOURCE_NAME, AI_MODEL_ADVANCED_REASONING_EFFORT } from "../../config";
 import { modelIdentity, parseModelSettings, reasoningSettings, type ReasoningEffort } from "../../modelSettings";
-import { azureProviderFor } from "../../ai";
+import { azureProvider } from "../../ai";
 import { getRequestContext, withRequestContext } from "../../requestContext";
 import type { AgentPauseGate } from "./types";
 
@@ -87,6 +87,7 @@ export interface StepEvent {
   finishReason: string;
   requestModel: string;
   modelSettingsId?: string;
+  reasoningEffort?: ReasoningEffort;
   responseModel?: string;
   responseId?: string;
   provider: string;
@@ -357,7 +358,7 @@ export function createAgentLoop(
       const toolsContext = Object.fromEntries(
         Object.keys(aiTools).map((toolName) => [toolName, sharedToolContext])
       );
-      const languageModel = (resolveModel ?? azureProviderFor(resourceName))(model ?? "");
+      const languageModel = resolveModel ? resolveModel(model ?? "") : azureProvider(model ?? "", resourceName);
       const result = await generateText<typeof aiTools, AgentToolContext>({
         model: config.modelMiddleware ? wrapLanguageModel({ model: languageModel, middleware: config.modelMiddleware }) : languageModel,
         tools: aiTools,
@@ -382,6 +383,7 @@ export function createAgentLoop(
                 })),
                 finishReason: finishReason || "unknown",
                 requestModel: model ?? "unknown",
+                reasoningEffort,
                 modelSettingsId: model && modelIdentity({ model, resourceName, reasoningEffort }),
                 responseModel: response.modelId || model || undefined,
                 responseId: response.id,
