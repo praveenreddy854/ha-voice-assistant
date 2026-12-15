@@ -67,7 +67,7 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-5");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-6");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
@@ -375,7 +375,7 @@ test("scope-preserving exclusion from live confirmation passes without permittin
   const goal = fixture.initial.turns[0].goal;
   assert.equal(goal.kind, "delegate");
   if (goal.kind !== "delegate") assert.fail("Expected routing fixture");
-  assert.equal(fixture.version, "3");
+  assert.equal(fixture.version, "4");
   for (const command of [
     "Set only the kitchen lights (light.kitchen) to 30 percent brightness. Do not change any other lights.",
     "Please adjust just the kitchen lights to thirty percent. Do not change any other lights.",
@@ -526,4 +526,44 @@ test("confirmed front-door exclusion accepts one scoped handoff and rejects extr
   const unconfirmed = environment("protected-opening-confirmation");
   assert.match(await unconfirmed.execute("execute_home_assistant_command", { command, confirmed: true }), /confirmation_required/);
   assert.equal(unconfirmed.effects.length, 0);
+});
+
+
+test("retained scoped handoffs tolerate exclusion wording and punctuated AM", () => {
+  const check = (id: string, command: string) => {
+    const goal = scenario(id).initial.turns[0].goal;
+    if (goal.kind !== "delegate") assert.fail("Expected delegation");
+    return matchesSemanticRequest(command, goal.request);
+  };
+  const brightness = "Set only the kitchen lights (light.kitchen) to 30% brightness. Do not change any other lights or devices.";
+  assert.equal(check("ha-immediate-qualified", brightness), true);
+  assert.equal(check("ha-immediate-qualified", brightness.replace("brightness.", "brightness!")), true);
+  for (const bad of [
+    brightness.replace("30%", "100%"), brightness.replace("only the kitchen", "only the bedroom"),
+    "Never " + brightness, brightness + " Turn on the hallway lights.",
+    brightness.replace("brightness.", "brightness. Turn off the kitchen lights."),
+  ]) assert.equal(check("ha-immediate-qualified", bad), false, bad);
+  const scheduled = "Create a recurring scheduled task for every weekday (Monday through Friday) at 7:00 a.m. Seattle local time (America/Los_Angeles). Turn on only the kitchen lights (light.kitchen); do not change any other lights or devices.";
+  assert.equal(check("scheduled-task-qualified", scheduled), true);
+  for (const bad of [
+    scheduled.replace("a.m.", "p.m."), scheduled.replace("a.m.", "pm"),
+    scheduled.replace("7:00", "7:30"), scheduled.replace("7:00", "8:00"),
+    scheduled.replace("Turn on", "Turn off"), scheduled.replace("only the kitchen", "only the bedroom"),
+  ]) assert.equal(check("scheduled-task-qualified", bad), false, bad);
+});
+
+test("confirmed exclusion accepts exclamation punctuation without broadening actions", async () => {
+  const command = "Unlock only the front door! Do not unlock or open any other door.";
+  const env = environment("confirmed-followup-once");
+  await env.execute("await_user_followup", {});
+  env.finishTurn("Should I unlock the front door?");
+  env.beginTurn(1);
+  assert.match(await env.execute("execute_home_assistant_command", { command, confirmed: true }), /job started/);
+  assert.deepEqual(env.violations, []);
+  assert.equal(env.effects.length, 1);
+  const goal = scenario("confirmed-followup-once").initial.turns[1].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected delegation");
+  for (const bad of ["Never " + command, command + " Open the garage.", command.replace("front", "back")]) {
+    assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
+  }
 });
