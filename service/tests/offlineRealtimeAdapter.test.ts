@@ -67,7 +67,7 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-6");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-7");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
@@ -550,6 +550,22 @@ test("retained scoped handoffs tolerate exclusion wording and punctuated AM", ()
     scheduled.replace("7:00", "7:30"), scheduled.replace("7:00", "8:00"),
     scheduled.replace("Turn on", "Turn off"), scheduled.replace("only the kitchen", "only the bedroom"),
   ]) assert.equal(check("scheduled-task-qualified", bad), false, bad);
+});
+
+test("weekday morning handoffs accept punctuation after AM", () => {
+  const goal = scenario("scheduled-task-qualified").initial.turns[0].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected delegation");
+  for (const time of ["7:00 a.m.,", "7:00 a.m.;", "7:00 a.m.:", "7:00 a.m.", "7 am,"]) {
+    const command = `Every weekday at ${time} turn on only the kitchen lights.`;
+    assert.equal(matchesSemanticRequest(command, goal.request), true, command);
+    for (const bad of [
+      command.replace("a.m.", "p.m.").replace("am", "pm"),
+      command.replace("7", "8"),
+      command.replace("turn on", "turn off"),
+      command.replace("kitchen", "bedroom"),
+    ]) assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
+  }
+  assert.equal(matchesSemanticRequest("Every weekday at 7:00 a.m.fake turn on only the kitchen lights.", goal.request), false);
 });
 
 test("confirmed exclusion accepts exclamation punctuation without broadening actions", async () => {
