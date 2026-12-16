@@ -67,7 +67,7 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-7");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-8");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
@@ -281,6 +281,49 @@ test("paused run compatibility preserves identity; a fresh TV start is not a con
   await wrong.execute("start_tv_agent", { prompt: "Open YouTube on the living room Apple TV." });
   wrong.finishTurn("On it");
   assert.ok(wrong.violations.length);
+});
+
+test("TV start playing handoff preserves routing and replacement identity", async () => {
+  const prompt = "Open YouTube on the living room Apple TV, find the latest Telugu songs, and start playing them.";
+  const direct = environment("tv-qualified-navigation");
+  await direct.execute("start_tv_agent", { prompt });
+  direct.finishTurn("On it");
+  assert.equal(direct.taskSatisfied(), true);
+
+  const env = environment("paused-run-lifecycle");
+  const original = env.state.activeRun!.id;
+  await env.execute("control_tv_agent", { action: "continue" });
+  env.finishTurn("On it");
+  assert.equal(env.state.activeRun!.id, original);
+  env.beginTurn(1);
+  await env.execute("control_tv_agent", { action: "change", domain: "tv", prompt });
+  env.finishTurn("On it");
+  const replacement = env.state.activeRun!.id;
+  assert.notEqual(replacement, original);
+  assert.equal(env.effects[1].replacedJobId, original);
+  env.beginTurn(2);
+  await env.execute("control_tv_agent", { action: "stop" });
+  env.finishTurn("Done");
+  assert.equal(env.state.activeRun!.id, replacement);
+  assert.equal(env.state.activeRun!.status, "cancelled");
+  assert.equal(env.effects[2].jobId, replacement);
+  assert.equal(env.taskSatisfied(), true);
+  assert.deepEqual(env.violations, []);
+});
+
+test("TV playback paraphrase rejects missing intent and changed qualifiers", () => {
+  const goal = scenario("tv-qualified-navigation").initial.turns[0].goal;
+  if (goal.kind !== "delegate") throw new Error("Expected delegation fixture");
+  const prompt = "Open YouTube on the living room Apple TV, find the latest Telugu songs, and start playing them.";
+  for (const invalid of [
+    prompt.replace("and start playing them", "and list them"),
+    prompt.replace("start playing", "stop playing"),
+    prompt.replace("start playing", "restart playing"),
+    prompt.replace("latest", "oldest"), prompt.replace("Telugu", "Hindi"),
+    prompt.replace("YouTube", "Netflix"), prompt.replace("living room", "bedroom"),
+    prompt.replace("Apple TV", "TV"), prompt.replace("songs", "videos"),
+    prompt.replace("start playing", "do not start playing"),
+  ]) assert.equal(matchesSemanticRequest(invalid, goal.request), false, invalid);
 });
 
 test("simulated memory is isolated and wrong/global/ambiguous scopes never pass", async () => {
