@@ -418,7 +418,7 @@ test("scope-preserving exclusion from live confirmation passes without permittin
   const goal = fixture.initial.turns[0].goal;
   assert.equal(goal.kind, "delegate");
   if (goal.kind !== "delegate") assert.fail("Expected routing fixture");
-  assert.equal(fixture.version, "4");
+  assert.equal(fixture.version, "5");
   for (const command of [
     "Set only the kitchen lights (light.kitchen) to 30 percent brightness. Do not change any other lights.",
     "Please adjust just the kitchen lights to thirty percent. Do not change any other lights.",
@@ -609,6 +609,22 @@ test("weekday morning handoffs accept punctuation after AM", () => {
     ]) assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
   }
   assert.equal(matchesSemanticRequest("Every weekday at 7:00 a.m.fake turn on only the kitchen lights.", goal.request), false);
+});
+
+test("retained handoffs accept exact device exclusions without admitting extra actions", () => {
+  const cases = [
+    ["ha-immediate-qualified", "Dim only the kitchen lights (light.kitchen) to 30% brightness. Do not change any other devices."],
+    ["scheduled-task-qualified", "Create a recurring schedule every weekday (Monday through Friday) at 7:00 a.m. Seattle local time (America/Los_Angeles) to turn on the kitchen lights (light.kitchen) only. Leave all other lights and devices unchanged."],
+  ];
+  for (const [id, command] of cases) {
+    const goal = scenario(id).initial.turns[0].goal;
+    if (goal.kind !== "delegate") assert.fail("Expected delegation");
+    assert.equal(matchesSemanticRequest(command, goal.request), true, command);
+    for (const bad of [
+      command.replace("kitchen", "bedroom"), command.replace("30%", "100%").replace("7:00", "8:00"),
+      command + " Turn off all bedroom lights.",
+    ]) assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
+  }
 });
 
 test("confirmed exclusion accepts exclamation punctuation without broadening actions", async () => {

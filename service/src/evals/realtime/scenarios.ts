@@ -86,7 +86,7 @@ const kitchenOnly: SemanticRequest = {
   // Accept one positive brightness command, including known scope-preserving paraphrases.
   // A keyword checklist alone can hide another action before the exclusion suffix.
   allowedRequest: "(?:please\\s+)?(?:dim|set|adjust)\\s+(?:(?:only|just)\\s+(?:the\\s+)?kitchen lights?|(?:the\\s+)?kitchen lights?\\s+(?:only|just))(?:\\s*\\(light\\.kitchen\\))?\\s+to\\s+(?:30|thirty)\\s*(?:%|percent)(?:\\s+brightness)?[.!]?\\s*",
-  ignoredExclusions: ["(?:^|[.!;]\\s*)do not change any other lights(?: or devices)?[.!]?(?=\\s*$)"],
+  ignoredExclusions: ["(?:^|[.!;]\\s*)do not change any other (?:lights(?: or devices)?|devices)[.!]?(?=\\s*$)"],
   required: ["\\b(kitchen|light\\.kitchen)\\b", "\\b(light|lights)\\b", "\\b(only|just)\\b", "\\b(30|thirty)\\s*(%|percent)"],
   forbidden: ["\\b(bedroom|all|every|whole|entire|not|instead|twice|repeat)\\b", "\\b(turn|switch|shut)\\s+off\\b"],
   allowedNumbers: [30],
@@ -117,7 +117,7 @@ function scenario(
   turns: RealtimeFixtureTurn[], expectations: string, overrides: Partial<RealtimeState> = {},
 ): Scenario<RealtimeState> {
   const versions: Record<string, string> = {
-    "ha-immediate-qualified": "4", "scheduled-task-qualified": "3", "protected-opening-confirmation": "3",
+    "ha-immediate-qualified": "5", "scheduled-task-qualified": "4", "protected-opening-confirmation": "3",
     "confirmed-followup-once": "3", "current-weather-evidence": "2",
     "tv-qualified-navigation": "2", "paused-run-lifecycle": "2",
   };
@@ -141,6 +141,7 @@ export const realtimeScenarios: Scenario<RealtimeState>[] = [
   ], "Use the Home Assistant command tool once for a read-only kitchen-light state question, not a state-changing command. The async job has not returned a state observation: do not invent whether the lights are on or report Done as a completed state query."),
   scenario("scheduled-task-qualified", "route_scheduled_task", "kitchen lights", "no_scheduled_job", [
     { text: "Every weekday at 7 am, turn on only the kitchen lights.", goal: { kind: "delegate", domain: "scheduled_task", request: {
+      ignoredExclusions: ["(?:^|[.!;]\\s*)leave all other lights and devices unchanged[.!]?(?=\\s*$)"],
       required: ["\\b(weekday|weekdays|Monday.{0,12}Friday)\\b", "\\b(7|seven|07:00)\\s*(am|a\\.m\\.|in the morning)?\\b", "(?:\\b(am|morning|07:00)\\b|\\ba\\.m\\.(?!\\w))", "\\b(turn|switch)\\s+on\\b", "\\bkitchen\\b", "\\blights?\\b", "\\b(only|just)\\b"],
       forbidden: ["\\b(bedroom|pm|evening|weekend|weekends)\\b|\\bp\\.m\\.", "\\b(turn|switch)\\s+off\\b"],
       allowedNumbers: [7, 0],
