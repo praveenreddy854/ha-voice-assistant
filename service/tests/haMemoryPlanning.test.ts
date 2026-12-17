@@ -206,7 +206,10 @@ test("HA planning uses scoped memory with generic validated execution", async t 
       plan = { error: "no_match" };
       const result = await executeHACommand(command);
       assert.equal(result.success, false);
-      assert.match(result.message, /No matching Home Assistant device/);
+      assert.match(result.message, /could not prepare the complete request/i);
+      assert.match(result.message, /may be unavailable or unsupported/);
+      assert.match(result.message, /No device requests were sent/);
+      assert.doesNotMatch(result.message, /No matching Home Assistant device|Specify the device|split the request/);
       assert.deepEqual(actions, []);
       const trace = getAllTraces().find(trace => trace.finalMessage === result.message)!;
       assert.equal(trace.status, "error");
