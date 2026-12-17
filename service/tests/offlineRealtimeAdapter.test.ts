@@ -67,7 +67,7 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-8");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-9");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
@@ -323,6 +323,9 @@ test("TV playback paraphrase rejects missing intent and changed qualifiers", () 
     prompt.replace("YouTube", "Netflix"), prompt.replace("living room", "bedroom"),
     prompt.replace("Apple TV", "TV"), prompt.replace("songs", "videos"),
     prompt.replace("start playing", "do not start playing"),
+    prompt.replace("start playing", "never start playing"),
+    prompt.replace("start playing", "don't start playing"),
+    prompt.replace("start playing", "don’t start playing"),
   ]) assert.equal(matchesSemanticRequest(invalid, goal.request), false, invalid);
 });
 

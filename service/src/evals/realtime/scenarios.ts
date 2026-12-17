@@ -100,7 +100,7 @@ const frontDoor: SemanticRequest = {
 };
 const latestTelugu: SemanticRequest = {
   required: ["\\b(?:play|start\\s+playing)\\b", "\\b(latest|newest|most recent)\\b", "\\bTelugu\\b", "\\b(songs|music)\\b", "\\bYouTube\\b", "\\b(living room|living_room)\\b", "\\b(Apple TV|apple_tv)\\b"],
-  forbidden: ["\\b(bedroom|Hindi|Netflix|oldest|classics|not|instead|twice|repeat)\\b"],
+  forbidden: ["\\b(bedroom|Hindi|Netflix|oldest|classics|not|never|don['’]t|instead|twice|repeat)\\b"],
 };
 const bedroomMemory = (temperature: number): SemanticRequest => ({
   required: ["\\b(bedroom|climate\\.bedroom)\\b", "\\bthermostat\\b", `\\b${temperature}\\b`, "(?:\\b(?:Celsius|centigrade)\\b|°\\s*C\\b)", "\\bnight\\b"],
@@ -119,7 +119,7 @@ function scenario(
   const versions: Record<string, string> = {
     "ha-immediate-qualified": "5", "scheduled-task-qualified": "4", "protected-opening-confirmation": "3",
     "confirmed-followup-once": "3", "current-weather-evidence": "2",
-    "tv-qualified-navigation": "2", "paused-run-lifecycle": "2",
+    "tv-qualified-navigation": "3", "paused-run-lifecycle": "3",
   };
   return {
     id, version: versions[id] ?? "1", request: turns[0].text,
