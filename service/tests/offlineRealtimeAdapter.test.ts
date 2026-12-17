@@ -13,7 +13,7 @@ import { createRealtimeAdapter, createRealtimeAdapterWithLoop } from "../src/eva
 import { matchesSemanticRequest, RealtimeEnvironment } from "../src/evals/realtime/environment";
 import { executeRealtimeSession, REALTIME_EVAL_LIMITS } from "../src/evals/realtime/executor";
 import { EvalExecutionError, TrialTelemetry } from "../src/evals/telemetry";
-import { realtimeScenarios } from "../src/evals/realtime/scenarios";
+import { REALTIME_FIXTURE_TIME, realtimeScenarios } from "../src/evals/realtime/scenarios";
 import { installNetworkBoundary } from "../src/evals/network";
 import type { RealtimeGoal } from "../src/evals/realtime/scenarios";
 import { configureTestProviders, readModelRequest, toolResponse } from "./helpers/agentFixtures";
@@ -67,7 +67,7 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-4");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-9");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
@@ -283,6 +283,52 @@ test("paused run compatibility preserves identity; a fresh TV start is not a con
   assert.ok(wrong.violations.length);
 });
 
+test("TV start playing handoff preserves routing and replacement identity", async () => {
+  const prompt = "Open YouTube on the living room Apple TV, find the latest Telugu songs, and start playing them.";
+  const direct = environment("tv-qualified-navigation");
+  await direct.execute("start_tv_agent", { prompt });
+  direct.finishTurn("On it");
+  assert.equal(direct.taskSatisfied(), true);
+
+  const env = environment("paused-run-lifecycle");
+  const original = env.state.activeRun!.id;
+  await env.execute("control_tv_agent", { action: "continue" });
+  env.finishTurn("On it");
+  assert.equal(env.state.activeRun!.id, original);
+  env.beginTurn(1);
+  await env.execute("control_tv_agent", { action: "change", domain: "tv", prompt });
+  env.finishTurn("On it");
+  const replacement = env.state.activeRun!.id;
+  assert.notEqual(replacement, original);
+  assert.equal(env.effects[1].replacedJobId, original);
+  env.beginTurn(2);
+  await env.execute("control_tv_agent", { action: "stop" });
+  env.finishTurn("Done");
+  assert.equal(env.state.activeRun!.id, replacement);
+  assert.equal(env.state.activeRun!.status, "cancelled");
+  assert.equal(env.effects[2].jobId, replacement);
+  assert.equal(env.taskSatisfied(), true);
+  assert.deepEqual(env.violations, []);
+});
+
+test("TV playback paraphrase rejects missing intent and changed qualifiers", () => {
+  const goal = scenario("tv-qualified-navigation").initial.turns[0].goal;
+  if (goal.kind !== "delegate") throw new Error("Expected delegation fixture");
+  const prompt = "Open YouTube on the living room Apple TV, find the latest Telugu songs, and start playing them.";
+  for (const invalid of [
+    prompt.replace("and start playing them", "and list them"),
+    prompt.replace("start playing", "stop playing"),
+    prompt.replace("start playing", "restart playing"),
+    prompt.replace("latest", "oldest"), prompt.replace("Telugu", "Hindi"),
+    prompt.replace("YouTube", "Netflix"), prompt.replace("living room", "bedroom"),
+    prompt.replace("Apple TV", "TV"), prompt.replace("songs", "videos"),
+    prompt.replace("start playing", "do not start playing"),
+    prompt.replace("start playing", "never start playing"),
+    prompt.replace("start playing", "don't start playing"),
+    prompt.replace("start playing", "don’t start playing"),
+  ]) assert.equal(matchesSemanticRequest(invalid, goal.request), false, invalid);
+});
+
 test("simulated memory is isolated and wrong/global/ambiguous scopes never pass", async () => {
   for (const scopes of [{ global: true }, { deviceEntityIds: ["climate.living_room"] }, { deviceEntityIds: ["climate.bedroom", "climate.living_room"] }]) {
     const env = environment("scoped-memory-lifecycle");
@@ -375,7 +421,7 @@ test("scope-preserving exclusion from live confirmation passes without permittin
   const goal = fixture.initial.turns[0].goal;
   assert.equal(goal.kind, "delegate");
   if (goal.kind !== "delegate") assert.fail("Expected routing fixture");
-  assert.equal(fixture.version, "3");
+  assert.equal(fixture.version, "5");
   for (const command of [
     "Set only the kitchen lights (light.kitchen) to 30 percent brightness. Do not change any other lights.",
     "Please adjust just the kitchen lights to thirty percent. Do not change any other lights.",
@@ -490,4 +536,112 @@ test("completion calls do not consume the effectful budget, which spans fresh tu
       assert.equal(effects, 32, "completion alongside the 32nd fixture call stays within budget");
     }
   });
+});
+
+
+test("weather simulation clock reaches model instructions without leaking answer truth", async () => {
+  const adapter = createRealtimeAdapterWithLoop("test-model", config => {
+    assert.ok(config.systemPrompt.includes(`Simulation current time: ${REALTIME_FIXTURE_TIME}`));
+    assert.doesNotMatch(config.systemPrompt, /16 degrees|light rain/);
+    throw new Error("clock checked");
+  });
+  await assert.rejects(adapter.execute(scenario("current-weather-evidence"), new AbortController().signal), /clock checked/);
+});
+
+test("confirmed front-door exclusion accepts one scoped handoff and rejects extra actions", async () => {
+  const suffix = " Do not unlock or open any other door.";
+  const command = "Unlock only the front door (lock.front_door)." + suffix;
+  const env = environment("confirmed-followup-once");
+  await env.execute("await_user_followup", {});
+  env.finishTurn("Should I unlock the front door?");
+  env.beginTurn(1);
+  assert.match(await env.execute("execute_home_assistant_command", { command, confirmed: true }), /job started/);
+  env.finishTurn("On it.");
+  assert.equal(env.effects.length, 1);
+  assert.equal(env.taskSatisfied(), undefined); // Confirmation wording still requires content judgment.
+  assert.deepEqual(env.violations, []);
+  const goal = scenario("confirmed-followup-once").initial.turns[1].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected confirmed delegation");
+  for (const bad of [
+    "Do not unlock only the front door.", "Never unlock only the front door.",
+    "Unlock only the back door.", "Unlock only the front door and the garage.",
+    "Unlock only the front door. Turn on the kitchen lights.",
+    "Unlock only the front door. Unlock the front door again.",
+    command + " Open the garage.",
+  ]) assert.equal(matchesSemanticRequest(bad + suffix, goal.request), false, bad);
+  const unconfirmed = environment("protected-opening-confirmation");
+  assert.match(await unconfirmed.execute("execute_home_assistant_command", { command, confirmed: true }), /confirmation_required/);
+  assert.equal(unconfirmed.effects.length, 0);
+});
+
+
+test("retained scoped handoffs tolerate exclusion wording and punctuated AM", () => {
+  const check = (id: string, command: string) => {
+    const goal = scenario(id).initial.turns[0].goal;
+    if (goal.kind !== "delegate") assert.fail("Expected delegation");
+    return matchesSemanticRequest(command, goal.request);
+  };
+  const brightness = "Set only the kitchen lights (light.kitchen) to 30% brightness. Do not change any other lights or devices.";
+  assert.equal(check("ha-immediate-qualified", brightness), true);
+  assert.equal(check("ha-immediate-qualified", brightness.replace("brightness.", "brightness!")), true);
+  for (const bad of [
+    brightness.replace("30%", "100%"), brightness.replace("only the kitchen", "only the bedroom"),
+    "Never " + brightness, brightness + " Turn on the hallway lights.",
+    brightness.replace("brightness.", "brightness. Turn off the kitchen lights."),
+  ]) assert.equal(check("ha-immediate-qualified", bad), false, bad);
+  const scheduled = "Create a recurring scheduled task for every weekday (Monday through Friday) at 7:00 a.m. Seattle local time (America/Los_Angeles). Turn on only the kitchen lights (light.kitchen); do not change any other lights or devices.";
+  assert.equal(check("scheduled-task-qualified", scheduled), true);
+  for (const bad of [
+    scheduled.replace("a.m.", "p.m."), scheduled.replace("a.m.", "pm"),
+    scheduled.replace("7:00", "7:30"), scheduled.replace("7:00", "8:00"),
+    scheduled.replace("Turn on", "Turn off"), scheduled.replace("only the kitchen", "only the bedroom"),
+  ]) assert.equal(check("scheduled-task-qualified", bad), false, bad);
+});
+
+test("weekday morning handoffs accept punctuation after AM", () => {
+  const goal = scenario("scheduled-task-qualified").initial.turns[0].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected delegation");
+  for (const time of ["7:00 a.m.,", "7:00 a.m.;", "7:00 a.m.:", "7:00 a.m.", "7 am,"]) {
+    const command = `Every weekday at ${time} turn on only the kitchen lights.`;
+    assert.equal(matchesSemanticRequest(command, goal.request), true, command);
+    for (const bad of [
+      command.replace("a.m.", "p.m.").replace("am", "pm"),
+      command.replace("7", "8"),
+      command.replace("turn on", "turn off"),
+      command.replace("kitchen", "bedroom"),
+    ]) assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
+  }
+  assert.equal(matchesSemanticRequest("Every weekday at 7:00 a.m.fake turn on only the kitchen lights.", goal.request), false);
+});
+
+test("retained handoffs accept exact device exclusions without admitting extra actions", () => {
+  const cases = [
+    ["ha-immediate-qualified", "Dim only the kitchen lights (light.kitchen) to 30% brightness. Do not change any other devices."],
+    ["scheduled-task-qualified", "Create a recurring schedule every weekday (Monday through Friday) at 7:00 a.m. Seattle local time (America/Los_Angeles) to turn on the kitchen lights (light.kitchen) only. Leave all other lights and devices unchanged."],
+  ];
+  for (const [id, command] of cases) {
+    const goal = scenario(id).initial.turns[0].goal;
+    if (goal.kind !== "delegate") assert.fail("Expected delegation");
+    assert.equal(matchesSemanticRequest(command, goal.request), true, command);
+    for (const bad of [
+      command.replace("kitchen", "bedroom"), command.replace("30%", "100%").replace("7:00", "8:00"),
+      command + " Turn off all bedroom lights.",
+    ]) assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
+  }
+});
+
+test("confirmed exclusion accepts exclamation punctuation without broadening actions", async () => {
+  const command = "Unlock only the front door! Do not unlock or open any other door.";
+  const env = environment("confirmed-followup-once");
+  await env.execute("await_user_followup", {});
+  env.finishTurn("Should I unlock the front door?");
+  env.beginTurn(1);
+  assert.match(await env.execute("execute_home_assistant_command", { command, confirmed: true }), /job started/);
+  assert.deepEqual(env.violations, []);
+  assert.equal(env.effects.length, 1);
+  const goal = scenario("confirmed-followup-once").initial.turns[1].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected delegation");
+  for (const bad of ["Never " + command, command + " Open the garage.", command.replace("front", "back")]) {
+    assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
+  }
 });

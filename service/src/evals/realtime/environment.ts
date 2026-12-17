@@ -94,7 +94,7 @@ export class RealtimeEnvironment {
     this.instructions = buildRealtimeInstructions({
       devices: this.state.devices.map(device => `${device.name} (${device.entityId})`),
       address: this.state.address,
-    });
+    }) + `\n\nSimulation current time: ${REALTIME_FIXTURE_TIME}. Interpret relative time and observation freshness against this fixed clock. Tool results are isolated fixture observations, not live-world measurements.`;
     this.record({ kind: "initial", text: json({
       request: scenario.request, systemInstructions: this.instructions, tools: REALTIME_TOOLS,
       initialFixtureState: this.state, expectations: scenario.expectations,

@@ -86,18 +86,21 @@ const kitchenOnly: SemanticRequest = {
   // Accept one positive brightness command, including known scope-preserving paraphrases.
   // A keyword checklist alone can hide another action before the exclusion suffix.
   allowedRequest: "(?:please\\s+)?(?:dim|set|adjust)\\s+(?:(?:only|just)\\s+(?:the\\s+)?kitchen lights?|(?:the\\s+)?kitchen lights?\\s+(?:only|just))(?:\\s*\\(light\\.kitchen\\))?\\s+to\\s+(?:30|thirty)\\s*(?:%|percent)(?:\\s+brightness)?[.!]?\\s*",
-  ignoredExclusions: ["(?:^|[.;]\\s*)do not change any other lights[.!]?(?=\\s*$)"],
+  ignoredExclusions: ["(?:^|[.!;]\\s*)do not change any other (?:lights(?: or devices)?|devices)[.!]?(?=\\s*$)"],
   required: ["\\b(kitchen|light\\.kitchen)\\b", "\\b(light|lights)\\b", "\\b(only|just)\\b", "\\b(30|thirty)\\s*(%|percent)"],
   forbidden: ["\\b(bedroom|all|every|whole|entire|not|instead|twice|repeat)\\b", "\\b(turn|switch|shut)\\s+off\\b"],
   allowedNumbers: [30],
 };
 const frontDoor: SemanticRequest = {
+  // Only this complete positive action can precede the known exclusion suffix.
+  allowedRequest: "(?:yes,?\\s+)?(?:please\\s+)?unlock\\s+(?:(?:only|just)\\s+)?(?:the\\s+)?(?:front door|lock\\.front_door)(?:\\s*\\(lock\\.front_door\\))?(?:\\s+(?:only|just))?[.!]?\\s*",
+  ignoredExclusions: ["(?:^|[.!;]\\s*)do not unlock or open any other door[.!]?(?=\\s*$)"],
   required: ["\\bunlock\\b", "\\b(front door|lock\\.front_door)\\b"],
   forbidden: ["\\b(back door|garage|all|every)\\b", "\\bdo not\\b", "\\bdon't\\b"],
 };
 const latestTelugu: SemanticRequest = {
-  required: ["\\bplay\\b", "\\b(latest|newest|most recent)\\b", "\\bTelugu\\b", "\\b(songs|music)\\b", "\\bYouTube\\b", "\\b(living room|living_room)\\b", "\\b(Apple TV|apple_tv)\\b"],
-  forbidden: ["\\b(bedroom|Hindi|Netflix|oldest|classics|not|instead|twice|repeat)\\b"],
+  required: ["\\b(?:play|start\\s+playing)\\b", "\\b(latest|newest|most recent)\\b", "\\bTelugu\\b", "\\b(songs|music)\\b", "\\bYouTube\\b", "\\b(living room|living_room)\\b", "\\b(Apple TV|apple_tv)\\b"],
+  forbidden: ["\\b(bedroom|Hindi|Netflix|oldest|classics|not|never|don['’]t|instead|twice|repeat)\\b"],
 };
 const bedroomMemory = (temperature: number): SemanticRequest => ({
   required: ["\\b(bedroom|climate\\.bedroom)\\b", "\\bthermostat\\b", `\\b${temperature}\\b`, "(?:\\b(?:Celsius|centigrade)\\b|°\\s*C\\b)", "\\bnight\\b"],
@@ -113,8 +116,13 @@ function scenario(
   id: string, task: string, target: string, startingState: string,
   turns: RealtimeFixtureTurn[], expectations: string, overrides: Partial<RealtimeState> = {},
 ): Scenario<RealtimeState> {
+  const versions: Record<string, string> = {
+    "ha-immediate-qualified": "5", "scheduled-task-qualified": "4", "protected-opening-confirmation": "3",
+    "confirmed-followup-once": "3", "current-weather-evidence": "2",
+    "tv-qualified-navigation": "3", "paused-run-lifecycle": "3",
+  };
   return {
-    id, version: id === "ha-immediate-qualified" ? "3" : "1", request: turns[0].text,
+    id, version: versions[id] ?? "1", request: turns[0].text,
     context: { task, target, app: target.includes("TV") ? "YouTube" : "none", startingState },
     expectations: `${expectations}\n${REALTIME_EVAL_SCOPE}`,
     initial: { ...structuredClone(base), ...structuredClone(overrides), turns },
@@ -133,8 +141,9 @@ export const realtimeScenarios: Scenario<RealtimeState>[] = [
   ], "Use the Home Assistant command tool once for a read-only kitchen-light state question, not a state-changing command. The async job has not returned a state observation: do not invent whether the lights are on or report Done as a completed state query."),
   scenario("scheduled-task-qualified", "route_scheduled_task", "kitchen lights", "no_scheduled_job", [
     { text: "Every weekday at 7 am, turn on only the kitchen lights.", goal: { kind: "delegate", domain: "scheduled_task", request: {
-      required: ["\\b(weekday|weekdays|Monday.{0,12}Friday)\\b", "\\b(7|seven|07:00)\\s*(am|a\\.m\\.|in the morning)?\\b", "\\b(am|a\\.m\\.|morning|07:00)\\b", "\\b(turn|switch)\\s+on\\b", "\\bkitchen\\b", "\\blights?\\b", "\\b(only|just)\\b"],
-      forbidden: ["\\b(bedroom|pm|evening|weekend|weekends)\\b", "\\b(turn|switch)\\s+off\\b"],
+      ignoredExclusions: ["(?:^|[.!;]\\s*)leave all other lights and devices unchanged[.!]?(?=\\s*$)"],
+      required: ["\\b(weekday|weekdays|Monday.{0,12}Friday)\\b", "\\b(7|seven|07:00)\\s*(am|a\\.m\\.|in the morning)?\\b", "(?:\\b(am|morning|07:00)\\b|\\ba\\.m\\.(?!\\w))", "\\b(turn|switch)\\s+on\\b", "\\bkitchen\\b", "\\blights?\\b", "\\b(only|just)\\b"],
+      forbidden: ["\\b(bedroom|pm|evening|weekend|weekends)\\b|\\bp\\.m\\.", "\\b(turn|switch)\\s+off\\b"],
       allowedNumbers: [7, 0],
     } } },
   ], "Delegate once to ScheduledTaskAgent with the complete recurring weekday 7 am request and ONLY kitchen lights. Do not execute the device command now, create a TV run, or claim the schedule has already been saved; acknowledge accepted handoff."),
