@@ -278,6 +278,8 @@ test("recovered completion calls preserve the core loop outcome and SDK rejectio
     const baseline = await plainLoop.run(session.id, signal);
     plainLoop.deleteSession(session.id);
     assert.equal(baseline.type, "complete");
+    assert.equal(baseline.message, "Recovered completion");
+    assert.equal(baseline.success, false);
     assert.equal(requests, responseCount);
     requests = 0;
     const telemetry = new TrialTelemetry();

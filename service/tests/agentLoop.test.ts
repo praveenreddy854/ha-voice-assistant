@@ -43,6 +43,44 @@ for (const reason of ["length", "stop"] as const) test(`${reason} without comple
   assert.equal(output.type, "error"); assert.equal(output.success, undefined);
 });
 
+for (const message of ["", " \n\t", undefined, null, 42]) test(`invalid completion message ${JSON.stringify(message)} cannot fabricate success`, async () => {
+  const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+  const model = new MockLanguageModelV4({ doGenerate: [toolCall("empty", "complete_task", { success: true, message })] });
+  const loop = createAgentLoop({ systemPrompt: "Test", model: "test", tools: [] }, () => model);
+  const result = await loop.run(loop.createSession("Acknowledge a follow-up").id);
+  assert.equal(result.type, "error");
+  assert.notEqual(result.success, true);
+  assert.doesNotMatch(result.message || "", /Task completed|Done/);
+});
+
+for (const success of [true, false]) test(`valid completion preserves exact reply and success=${success}`, async () => {
+  const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+  const message = success ? "On it." : "The request was rejected.";
+  const model = new MockLanguageModelV4({ doGenerate: [toolCall("valid", "complete_task", { success, message })] });
+  const loop = createAgentLoop({ systemPrompt: "Test", model: "test", tools: [] }, () => model);
+  const result = await loop.run(loop.createSession("Do task").id);
+  assert.equal(result.type, "complete");
+  assert.equal(result.message, message);
+  assert.equal(result.success, success);
+});
+
+test("an empty completion after an accepted action does not replay the action or invent success", async () => {
+  const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+  const model = new MockLanguageModelV4({ doGenerate: [
+    toolCall("action", "start_job"), toolCall("empty", "complete_task", { success: true, message: "" }),
+  ] });
+  let actions = 0;
+  const loop = createAgentLoop({ systemPrompt: "Test", model: "test", tools: [{
+    type: "function", function: { name: "start_job", parameters: { type: "object", properties: {} } },
+    execute: async () => { actions++; return { accepted: true }; },
+  }] }, () => model);
+  const result = await loop.run(loop.createSession("Start the job").id);
+  assert.equal(result.type, "error");
+  assert.equal(actions, 1);
+  assert.equal(model.doGenerateCalls.length, 2);
+  assert.doesNotMatch(result.message || "", /Task completed|Done/);
+});
+
 function toolCall(
   toolCallId: string,
   toolName: string,
