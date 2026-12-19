@@ -458,25 +458,20 @@ export function createAgentLoop(
     // (finishReason will be "tool-calls" and there are unexecuted tool calls)
     const lastStep = result.steps[result.steps.length - 1];
     if (lastStep && lastStep.finishReason === "tool-calls") {
-      // Find tool calls that don't have results (no execute function)
+      // Only valid external-input calls can pause the caller. SDK rejections and
+      // automatic tools (including failures) must never be replayed externally.
       const unresolvedToolCalls = lastStep.toolCalls.filter((tc) => {
+        if (tc.invalid || aiTools[tc.toolName]?.execute) return false;
         const hasResult = lastStep.toolResults.some(
           (tr) => tr.toolCallId === tc.toolCallId
         );
         return !hasResult;
       });
 
-      const fallbackToolCalls =
-        unresolvedToolCalls.length > 0
-          ? unresolvedToolCalls
-          : lastStep.toolCalls.length > 0
-            ? lastStep.toolCalls
-            : allToolCalls.slice(-1);
-
-      if (fallbackToolCalls.length > 0) {
+      if (unresolvedToolCalls.length > 0) {
         return {
           type: "tool_calls",
-          toolCalls: fallbackToolCalls.map((tc) => ({
+          toolCalls: unresolvedToolCalls.map((tc) => ({
             id: tc.toolCallId,
             type: "function" as const,
             function: {

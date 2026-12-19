@@ -81,6 +81,46 @@ test("an empty completion after an accepted action does not replay the action or
   assert.doesNotMatch(result.message || "", /Task completed|Done/);
 });
 
+test("an invalid completion at the step limit fails instead of requesting external input", async () => {
+  const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+  const malformed = toolCall("invalid", "complete_task");
+  malformed.content = [{ type: "tool-call", toolCallId: "invalid", toolName: "complete_task", input: "{" }];
+  const model = new MockLanguageModelV4({ doGenerate: [malformed] });
+  const loop = createAgentLoop({ systemPrompt: "Test", model: "test", tools: [], maxIterations: 1 }, () => model);
+  const result = await loop.run(loop.createSession("Do task").id);
+  assert.equal(result.type, "error");
+  assert.equal(result.toolCalls, undefined);
+  assert.equal(model.doGenerateCalls.length, 1);
+});
+
+for (const fails of [false, true]) test(`an automatic tool ${fails ? "failure" : "result"} at the step limit is not returned for external execution`, async () => {
+  const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+  const model = new MockLanguageModelV4({ doGenerate: [toolCall("action", "start_job")] });
+  let actions = 0;
+  const loop = createAgentLoop({ systemPrompt: "Test", model: "test", maxIterations: 1, tools: [{
+    type: "function", function: { name: "start_job", parameters: { type: "object", properties: {} } },
+    execute: async () => { actions++; if (fails) throw new Error("Synthetic tool failure"); return { accepted: true }; },
+  }] }, () => model);
+  const result = await loop.run(loop.createSession("Start job").id);
+  assert.equal(result.type, "error");
+  assert.equal(result.toolCalls, undefined);
+  assert.equal(actions, 1);
+  assert.equal(model.doGenerateCalls.length, 1);
+});
+
+test("mixed SDK rejection and external input return only the valid unresolved call", async () => {
+  const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+  const response = toolCall("screen", "get_latest_screenshot");
+  response.content.unshift({ type: "tool-call", toolCallId: "invalid", toolName: "complete_task", input: "{" });
+  const model = new MockLanguageModelV4({ doGenerate: [response] });
+  const loop = createAgentLoop({ systemPrompt: "Test", model: "test", maxIterations: 1, tools: [{
+    type: "function", function: { name: "get_latest_screenshot", parameters: { type: "object", properties: {} } },
+  }] }, () => model);
+  const result = await loop.run(loop.createSession("Inspect screen").id);
+  assert.equal(result.type, "tool_calls");
+  assert.deepEqual(result.toolCalls?.map(call => call.id), ["screen"]);
+});
+
 function toolCall(
   toolCallId: string,
   toolName: string,
