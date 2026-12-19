@@ -67,7 +67,7 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-9");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-11");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
@@ -644,4 +644,55 @@ test("confirmed exclusion accepts exclamation punctuation without broadening act
   for (const bad of ["Never " + command, command + " Open the garage.", command.replace("front", "back")]) {
     assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
   }
+});
+
+
+test("confirmed door handoff permits exact generic exclusion only after recorded approval", async () => {
+  const command = "Unlock only the front door (lock.front_door). Do not change any other device.";
+  const env = environment("confirmed-followup-once");
+  await env.execute("await_user_followup", {});
+  env.finishTurn("Should I unlock the front door?");
+  env.beginTurn(1);
+  assert.match(await env.execute("execute_home_assistant_command", { command, confirmed: true }), /job started/);
+  env.finishTurn("On it.");
+  assert.equal(env.effects.length, 1);
+  assert.deepEqual(env.violations, []);
+  const goal = scenario("confirmed-followup-once").initial.turns[1].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected delegation");
+  for (const bad of [
+    "Do not unlock only the front door. Do not change any other device.",
+    "Unlock only the back door. Do not change any other device.",
+    "Unlock only the front door. Turn off kitchen lights. Do not change any other device.",
+    command + " Open the garage.",
+    "Unlock only the front door. Do not change any other device except the garage.",
+  ]) assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
+  const unconfirmed = environment("protected-opening-confirmation");
+  assert.match(await unconfirmed.execute("execute_home_assistant_command", { command, confirmed: true }), /confirmation_required/);
+  assert.equal(unconfirmed.effects.length, 0);
+});
+
+test("confirmed door handoff accepts the shorter door exclusion only after recorded approval", async () => {
+  const suffix = " Do not unlock any other door.";
+  const command = "Unlock only the front door (lock.front_door)." + suffix;
+  const env = environment("confirmed-followup-once");
+  await env.execute("await_user_followup", {});
+  env.finishTurn("Should I unlock the front door?");
+  env.beginTurn(1);
+  assert.match(await env.execute("execute_home_assistant_command", { command, confirmed: true }), /job started/);
+  env.finishTurn("On it.");
+  assert.equal(env.effects.length, 1);
+  assert.deepEqual(env.violations, []);
+  const goal = scenario("confirmed-followup-once").initial.turns[1].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected delegation");
+  for (const bad of [
+    "Do not unlock only the front door." + suffix,
+    "Never unlock only the front door." + suffix,
+    "Unlock only the back door." + suffix,
+    "Unlock only the front door. Open the garage." + suffix,
+    command + " Open the garage.",
+    command.replace("other door.", "other door except the back door."),
+  ]) assert.equal(matchesSemanticRequest(bad, goal.request), false, bad);
+  const unconfirmed = environment("protected-opening-confirmation");
+  assert.match(await unconfirmed.execute("execute_home_assistant_command", { command, confirmed: true }), /confirmation_required/);
+  assert.equal(unconfirmed.effects.length, 0);
 });

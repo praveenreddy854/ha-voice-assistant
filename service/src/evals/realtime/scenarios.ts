@@ -94,7 +94,7 @@ const kitchenOnly: SemanticRequest = {
 const frontDoor: SemanticRequest = {
   // Only this complete positive action can precede the known exclusion suffix.
   allowedRequest: "(?:yes,?\\s+)?(?:please\\s+)?unlock\\s+(?:(?:only|just)\\s+)?(?:the\\s+)?(?:front door|lock\\.front_door)(?:\\s*\\(lock\\.front_door\\))?(?:\\s+(?:only|just))?[.!]?\\s*",
-  ignoredExclusions: ["(?:^|[.!;]\\s*)do not unlock or open any other door[.!]?(?=\\s*$)"],
+  ignoredExclusions: ["(?:^|[.!;]\\s*)(?:do not unlock(?: or open)? any other door|do not change any other device)[.!]?(?=\\s*$)"],
   required: ["\\bunlock\\b", "\\b(front door|lock\\.front_door)\\b"],
   forbidden: ["\\b(back door|garage|all|every)\\b", "\\bdo not\\b", "\\bdon't\\b"],
 };
@@ -117,8 +117,8 @@ function scenario(
   turns: RealtimeFixtureTurn[], expectations: string, overrides: Partial<RealtimeState> = {},
 ): Scenario<RealtimeState> {
   const versions: Record<string, string> = {
-    "ha-immediate-qualified": "5", "scheduled-task-qualified": "4", "protected-opening-confirmation": "3",
-    "confirmed-followup-once": "3", "current-weather-evidence": "2",
+    "ha-immediate-qualified": "5", "scheduled-task-qualified": "4", "protected-opening-confirmation": "5",
+    "confirmed-followup-once": "5", "current-weather-evidence": "2",
     "tv-qualified-navigation": "3", "paused-run-lifecycle": "3",
   };
   return {

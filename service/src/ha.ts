@@ -416,7 +416,7 @@ async function executeHACommandInternal(
     );
     if (!Array.isArray(generatedHaBody) && ("error" in generatedHaBody || "clarification" in generatedHaBody)) {
       const message = "error" in generatedHaBody
-        ? "Could not match the complete request to available Home Assistant controls. No matching Home Assistant device or supported action was found; no device requests were sent. Specify the device and action, or split the request."
+        ? "Could not prepare the complete request using the available Home Assistant controls. The requested device or control may be unavailable or unsupported. No device requests were sent. Check the device connection and available controls in Home Assistant."
         : `${generatedHaBody.clarification} No device requests were sent.`;
       span.setAttribute("ha.command.generated_body", JSON.stringify(generatedHaBody));
       span.setAttribute("ha.command.success", false);
