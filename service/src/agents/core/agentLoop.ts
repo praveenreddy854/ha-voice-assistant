@@ -201,6 +201,7 @@ interface GenerateResultShape {
       readonly toolCallId: string;
       readonly toolName: string;
       readonly input?: unknown;
+      readonly invalid?: boolean;
     }>;
     readonly toolResults: ReadonlyArray<{
       readonly toolCallId: string;
@@ -264,6 +265,8 @@ export function createAgentLoop(
         },
         message: {
           type: "string",
+          minLength: 1,
+          pattern: "\\S",
           description: "A brief summary of what was accomplished.",
         },
       },
@@ -435,14 +438,17 @@ export function createAgentLoop(
     // Check if complete_task was called
     const allToolCalls = result.steps.flatMap((s) => s.toolCalls);
     const completeCall = allToolCalls.find(
-      (tc) => tc.toolName === "complete_task"
+      (tc) => tc.toolName === "complete_task" && !tc.invalid
     );
 
     if (completeCall) {
       const args = (completeCall.input ?? {}) as Record<string, unknown>;
+      if (typeof args.message !== "string" || !args.message.trim()) {
+        return { type: "error", error: "Agent completed without a user-facing reply; task completion was not established" };
+      }
       return {
         type: "complete",
-        message: (args.message as string) || "Task completed",
+        message: args.message,
         success: args.success !== false,
         completionToolCallId: completeCall.toolCallId,
       };
@@ -452,25 +458,20 @@ export function createAgentLoop(
     // (finishReason will be "tool-calls" and there are unexecuted tool calls)
     const lastStep = result.steps[result.steps.length - 1];
     if (lastStep && lastStep.finishReason === "tool-calls") {
-      // Find tool calls that don't have results (no execute function)
+      // Only valid external-input calls can pause the caller. SDK rejections and
+      // automatic tools (including failures) must never be replayed externally.
       const unresolvedToolCalls = lastStep.toolCalls.filter((tc) => {
+        if (tc.invalid || aiTools[tc.toolName]?.execute) return false;
         const hasResult = lastStep.toolResults.some(
           (tr) => tr.toolCallId === tc.toolCallId
         );
         return !hasResult;
       });
 
-      const fallbackToolCalls =
-        unresolvedToolCalls.length > 0
-          ? unresolvedToolCalls
-          : lastStep.toolCalls.length > 0
-            ? lastStep.toolCalls
-            : allToolCalls.slice(-1);
-
-      if (fallbackToolCalls.length > 0) {
+      if (unresolvedToolCalls.length > 0) {
         return {
           type: "tool_calls",
-          toolCalls: fallbackToolCalls.map((tc) => ({
+          toolCalls: unresolvedToolCalls.map((tc) => ({
             id: tc.toolCallId,
             type: "function" as const,
             function: {

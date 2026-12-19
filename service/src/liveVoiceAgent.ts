@@ -93,7 +93,10 @@ async function runVoiceRequest(
     const result = await withTraceSession(traceId, () => loop.run(session.id, request.signal));
     request.signal.throwIfAborted();
     if (result.type !== "complete") throw new Error(result.error || "The voice reasoning agent did not complete its request.");
-    const message = result.message || (result.success === false ? "The request failed." : "Done.");
+    if (typeof result.message !== "string" || !result.message.trim()) {
+      throw new Error("The voice reasoning agent completed without a user-facing reply.");
+    }
+    const message = result.message;
     retain(() => completeTrace(traceId, result.success !== false, message, "completed"));
     recordMemoryInteraction({ agentType: "realtime", userText: request.command, assistantText: message });
     return message;

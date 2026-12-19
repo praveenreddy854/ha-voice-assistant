@@ -11,6 +11,7 @@ function runnerFixture(memory = async () => "Use bedroom lights by default.", be
   let sessionArgs: unknown[] = [];
   let deleted = false;
   let fail = false;
+  let completionMessage = "Done.";
   const evidence: Array<{ type: string; args: any[] }> = [];
   const capture = (type: string) => (...args: any[]) => evidence.push({ type, args });
   const stubs: Record<string, unknown> = {
@@ -27,7 +28,7 @@ function runnerFixture(memory = async () => "Use bedroom lights by default.", be
         createSession: (...args: unknown[]) => { sessionArgs = args; return { id: "voice-session" }; },
         run: async () => {
           await beforeComplete?.(config);
-          return fail ? { type: "error", error: "Model unavailable" } : { type: "complete", message: "Done." };
+          return fail ? { type: "error", error: "Model unavailable" } : { type: "complete", message: completionMessage };
         },
         deleteSession: () => { deleted = true; },
       };
@@ -43,7 +44,7 @@ function runnerFixture(memory = async () => "Use bedroom lights by default.", be
       requireModule.cache[path] = { id: path, filename: path, loaded: true, exports } as NodeModule;
     }
     const { runLiveVoiceAgent } = requireModule("../src/liveVoiceAgent");
-    return { runLiveVoiceAgent, config: () => config, sessionArgs: () => sessionArgs, deleted: () => deleted, evidence, fail: () => { fail = true; } };
+    return { runLiveVoiceAgent, config: () => config, sessionArgs: () => sessionArgs, deleted: () => deleted, evidence, fail: () => { fail = true; }, completeWith: (message: string) => { completionMessage = message; } };
   } finally {
     for (const [path, value] of previous) {
       if (value) requireModule.cache[path] = value;
@@ -71,6 +72,15 @@ test("voice reasoning uses existing model, history, memory, and capability tools
   assert.deepEqual(fixture.sessionArgs().slice(1), [input.history, ["Use bedroom lights by default."]]);
   assert.equal(fixture.deleted(), true);
   assert.deepEqual(fixture.evidence.find((item) => item.type === "finished")?.args, ["realtime-voice-session", true, "Done.", "completed"]);
+});
+
+for (const message of ["", " \n\t"]) test("empty voice completion fails without a spoken success claim and cleans up", async () => {
+  const fixture = runnerFixture();
+  fixture.completeWith(message);
+  await assert.rejects(fixture.runLiveVoiceAgent(request(), "instructions", tools, async () => "Done."), /without a user-facing reply/);
+  assert.equal(fixture.deleted(), true);
+  assert.equal(fixture.evidence.find(item => item.type === "finished")?.args[1], false);
+  assert.equal(fixture.evidence.some(item => item.type === "memory"), false);
 });
 
 test("disconnect during memory retrieval prevents model creation and execution", async () => {

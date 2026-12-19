@@ -124,6 +124,30 @@ test("interactive input remains resumable and completes with the supplied input"
   assert.deepEqual(loop.getMessages(session.agentLoopSessionId), []);
 });
 
+test("exhausted malformed completions fail and clean up without requesting a screenshot", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    readModelRequest(url, init);
+    assert.ok(++calls <= 4, "the SDK recovery stays within the step budget");
+    const response = await toolResponse("complete_task", {}, `malformed-${calls}`).json();
+    response.output[0].arguments = "{";
+    return Response.json(response);
+  });
+  const count = completions.length;
+  const result = await core.runAgent({ agentType: "tv", userPrompt: "Synthetic malformed completion" });
+  assert.equal(result.status, "error");
+  assert.equal(result.success, false);
+  assert.equal(calls, 4);
+  assert.equal(completions.length, count + 1);
+  assert.equal(core.getSession(result.sessionId), undefined);
+  assert.deepEqual(core.getAgentLoop("tv")!.getMessages(loopSessionIds.get(result.sessionId)!), []);
+  const trace = traces.getTrace(result.sessionId)!;
+  assert.equal(trace.status, "error");
+  assert.equal(trace.success, false);
+  assert.ok(trace.completedAt);
+  assert.ok(!trace.events.some(event => event.type === "agent.external_input.requested"));
+});
+
 test("missing RTSP frames stop both session and job captures without another model call", { timeout: 10_000 }, async (t) => {
   rtspMode = true;
   started.clear();
