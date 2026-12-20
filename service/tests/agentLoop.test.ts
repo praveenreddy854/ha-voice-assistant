@@ -121,6 +121,49 @@ test("mixed SDK rejection and external input return only the valid unresolved ca
   assert.deepEqual(result.toolCalls?.map(call => call.id), ["screen"]);
 });
 
+for (const message of ["", " \n\t", undefined, null, 42]) {
+  for (const success of [true, false]) test(`invalid message ${JSON.stringify(message)} does not suppress a valid same-response completion (${success})`, async () => {
+    const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+    const reply = success ? "On it." : "The request was rejected.";
+    const response = toolCall("invalid", "complete_task", { success: true, message });
+    response.content.push(...toolCall("valid", "complete_task", { success, message: reply }).content);
+    const model = new MockLanguageModelV4({ doGenerate: [response] });
+    const loop = createAgentLoop({ systemPrompt: "Test", model: "test", maxIterations: 1, tools: [] }, () => model);
+    const result = await loop.run(loop.createSession("Do task").id);
+    assert.equal(result.type, "complete");
+    assert.equal(result.message, reply);
+    assert.equal(result.success, success);
+    assert.equal(result.completionToolCallId, "valid");
+    assert.equal(model.doGenerateCalls.length, 1);
+  });
+
+  test(`invalid message ${JSON.stringify(message)} does not suppress or accompany a same-response screenshot request`, async () => {
+    const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+    const response = toolCall("invalid", "complete_task", { success: true, message });
+    response.content.push(...toolCall("screen", "get_latest_screenshot").content);
+    const model = new MockLanguageModelV4({ doGenerate: [response,
+      toolCall("valid", "complete_task", { success: true, message: "Screen inspected." }),
+    ] });
+    const loop = createAgentLoop({ systemPrompt: "Test", model: "test", maxIterations: 2, tools: [{
+      type: "function", function: { name: "get_latest_screenshot", parameters: { type: "object", properties: {} } },
+    }] }, () => model);
+    const session = loop.createSession("Inspect screen");
+    const result = await loop.run(session.id);
+    assert.equal(result.type, "tool_calls");
+    assert.deepEqual(result.toolCalls?.map(call => call.id), ["screen"]);
+    assert.equal(model.doGenerateCalls.length, 1);
+    const resumed = await loop.submitToolResults(session.id, [{
+      toolName: "get_latest_screenshot", toolCallId: "screen", result: "Screen observed",
+    }]);
+    assert.equal(resumed.type, "complete");
+    assert.equal(resumed.message, "Screen inspected.");
+    assert.equal(model.doGenerateCalls.length, 2);
+    const resumedHistory = toolHistory(model.doGenerateCalls[1].prompt);
+    assert.equal(resumedHistory.filter(entry => entry === "tool-result:invalid").length, 1);
+    assert.equal(resumedHistory.filter(entry => entry === "tool-result:screen").length, 1);
+  });
+}
+
 function toolCall(
   toolCallId: string,
   toolName: string,

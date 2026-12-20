@@ -437,18 +437,22 @@ export function createAgentLoop(
 
     // Check if complete_task was called
     const allToolCalls = result.steps.flatMap((s) => s.toolCalls);
-    const completeCall = allToolCalls.find(
+    const invalidCompletionError = "Agent completed without a user-facing reply; task completion was not established";
+    const completionCalls = allToolCalls.filter(
       (tc) => tc.toolName === "complete_task" && !tc.invalid
     );
+    // Raw JSON schemas may leave message validation to us. Reject a bad
+    // completion without hiding a valid completion or external-input call.
+    const completeCall = completionCalls.find((tc) => {
+      const args = (tc.input ?? {}) as Record<string, unknown>;
+      return typeof args.message === "string" && Boolean(args.message.trim());
+    });
 
     if (completeCall) {
       const args = (completeCall.input ?? {}) as Record<string, unknown>;
-      if (typeof args.message !== "string" || !args.message.trim()) {
-        return { type: "error", error: "Agent completed without a user-facing reply; task completion was not established" };
-      }
       return {
         type: "complete",
-        message: args.message,
+        message: args.message as string,
         success: args.success !== false,
         completionToolCallId: completeCall.toolCallId,
       };
@@ -461,7 +465,7 @@ export function createAgentLoop(
       // Only valid external-input calls can pause the caller. SDK rejections and
       // automatic tools (including failures) must never be replayed externally.
       const unresolvedToolCalls = lastStep.toolCalls.filter((tc) => {
-        if (tc.invalid || aiTools[tc.toolName]?.execute) return false;
+        if (tc.invalid || tc.toolName === "complete_task" || aiTools[tc.toolName]?.execute) return false;
         const hasResult = lastStep.toolResults.some(
           (tr) => tr.toolCallId === tc.toolCallId
         );
@@ -469,6 +473,23 @@ export function createAgentLoop(
       });
 
       if (unresolvedToolCalls.length > 0) {
+        // Pair manually rejected completions before the external-input resume.
+        // Otherwise the next SDK request fails with MissingToolResultsError.
+        const rejectedCompletions = lastStep.toolCalls.filter((tc) =>
+          tc.toolName === "complete_task" && !tc.invalid &&
+          !lastStep.toolResults.some((tr) => tr.toolCallId === tc.toolCallId)
+        );
+        if (rejectedCompletions.length > 0) {
+          session.messages.push({
+            role: "tool",
+            content: rejectedCompletions.map((tc) => ({
+              type: "tool-result" as const,
+              toolCallId: tc.toolCallId,
+              toolName: tc.toolName,
+              output: { type: "error-text" as const, value: invalidCompletionError },
+            })),
+          });
+        }
         return {
           type: "tool_calls",
           toolCalls: unresolvedToolCalls.map((tc) => ({
@@ -481,6 +502,10 @@ export function createAgentLoop(
           })),
         };
       }
+    }
+
+    if (completionCalls.length > 0) {
+      return { type: "error", error: invalidCompletionError };
     }
 
     // If we ran out of steps or the model just finished
