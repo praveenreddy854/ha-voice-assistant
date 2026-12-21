@@ -164,6 +164,66 @@ for (const message of ["", " \n\t", undefined, null, 42]) {
   });
 }
 
+for (const message of ["", " \n\t", undefined, null, 42]) {
+  test(`rejected valid completion resumes with invalid sibling ${JSON.stringify(message)} paired once`, async () => {
+    const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+    const response = toolCall("invalid", "complete_task", { success: true, message });
+    response.content.push(...toolCall("proposed", "complete_task", { success: true, message: "Proposed completion." }).content);
+    const model = new MockLanguageModelV4({ doGenerate: [response,
+      toolCall("research", "research_command"),
+      toolCall("done", "complete_task", { success: true, message: "Research complete." }),
+    ] });
+    let researchCalls = 0;
+    const loop = createAgentLoop({ systemPrompt: "Test", model: "test", maxIterations: 3, tools: [{
+      type: "function", function: { name: "research_command", parameters: { type: "object", properties: {} } },
+      execute: async () => { researchCalls++; return "Research complete"; },
+    }] }, () => model);
+    const session = loop.createSession("Complete required command research first");
+    const proposed = await loop.run(session.id);
+    assert.equal(proposed.type, "complete");
+    assert.equal(proposed.completionToolCallId, "proposed");
+    const resumed = await loop.submitToolResults(session.id, [{
+      toolName: "complete_task", toolCallId: proposed.completionToolCallId!,
+      result: { success: false, completion_rejected: true, observation: "Required research is pending" },
+    }]);
+    assert.equal(resumed.type, "complete");
+    assert.equal(resumed.message, "Research complete.");
+    assert.equal(resumed.completionToolCallId, "done");
+    assert.equal(researchCalls, 1);
+    assert.equal(model.doGenerateCalls.length, 3);
+    for (const request of model.doGenerateCalls.slice(1)) {
+      const history = toolHistory(request.prompt);
+      for (const id of ["invalid", "proposed"]) {
+        assert.equal(history.filter(entry => entry === `tool-call:${id}`).length, 1);
+        assert.equal(history.filter(entry => entry === `tool-result:${id}`).length, 1);
+      }
+    }
+  });
+}
+
+test("a rejected completion pairs a redundant valid sibling without overwriting the selected result", async () => {
+  const { createAgentLoop } = await import("../src/agents/core/agentLoop");
+  const response = toolCall("proposed", "complete_task", { success: true, message: "First proposal." });
+  response.content.push(...toolCall("extra", "complete_task", { success: false, message: "Other proposal." }).content);
+  const model = new MockLanguageModelV4({ doGenerate: [response,
+    toolCall("done", "complete_task", { success: false, message: "Required check failed." }),
+  ] });
+  const loop = createAgentLoop({ systemPrompt: "Test", model: "test", maxIterations: 2, tools: [] }, () => model);
+  const session = loop.createSession("Do task");
+  const proposed = await loop.run(session.id);
+  assert.equal(proposed.completionToolCallId, "proposed");
+  const resumed = await loop.submitToolResults(session.id, [{
+    toolName: "complete_task", toolCallId: "proposed", result: { completion_rejected: true },
+  }]);
+  assert.equal(resumed.type, "complete");
+  assert.equal(resumed.success, false);
+  assert.equal(resumed.message, "Required check failed.");
+  const history = toolHistory(model.doGenerateCalls[1].prompt);
+  for (const id of ["proposed", "extra"]) {
+    assert.equal(history.filter(entry => entry === `tool-result:${id}`).length, 1);
+  }
+});
+
 function toolCall(
   toolCallId: string,
   toolName: string,

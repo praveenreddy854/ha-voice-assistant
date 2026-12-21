@@ -138,6 +138,39 @@ for (const mode of ["normal", "cancelled", "tool-error", "external", "rejected"]
   });
 }
 
+test("mixed completions survive specialist validation rejection and clean up after recovery", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const request = readModelRequest(url, init);
+    calls++;
+    if (calls === 1) {
+      const invalid = await toolResponse("complete_task", { success: true, message: "" }, "blank").json();
+      const valid = await toolResponse("complete_task", { success: true, message: "Proposed completion." }, "proposed").json();
+      return Response.json({ ...invalid, output: [...invalid.output, ...valid.output] });
+    }
+    assert.equal(calls, 2);
+    const input = request.input as Array<{ type?: string; call_id?: string; output?: string }>;
+    for (const id of ["blank", "proposed"]) {
+      assert.equal(input.filter(item => item.type === "function_call" && item.call_id === id).length, 1);
+      assert.equal(input.filter(item => item.type === "function_call_output" && item.call_id === id).length, 1);
+    }
+    assert.match(input.find(item => item.type === "function_call_output" && item.call_id === "blank")!.output!, /without a user-facing reply/);
+    assert.match(input.find(item => item.type === "function_call_output" && item.call_id === "proposed")!.output!, /completion_rejected/);
+    return toolResponse("complete_task", { success: true, message: "Recovered completion." }, "done");
+  });
+  const result = await runAgent({ agentType: "tv", userPrompt: "synthetic-rejected-mixed-completion" });
+  assert.equal(result.status, "completed");
+  assert.equal(result.success, true);
+  assert.equal(result.message, "Recovered completion.");
+  assert.equal(calls, 2);
+  const trace = getTrace(result.sessionId)!;
+  assert.equal(trace.status, "completed");
+  assert.equal(trace.events.filter(event => event.type === "agent.completion.rejected").length, 1);
+  const { getSession, getSessionMessages } = await import("../src/agents/core/orchestrator");
+  assert.equal(getSession(result.sessionId), undefined);
+  assert.deepEqual(getSessionMessages(result.sessionId), []);
+});
+
 test("a paused tool retains its trace context while another run completes", { timeout: 10_000 }, async (t) => {
   const entered = deferred();
   const release = deferred();

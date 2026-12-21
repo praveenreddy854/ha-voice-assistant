@@ -443,10 +443,36 @@ export function createAgentLoop(
     );
     // Raw JSON schemas may leave message validation to us. Reject a bad
     // completion without hiding a valid completion or external-input call.
-    const completeCall = completionCalls.find((tc) => {
+    const hasCompletionReply = (tc: (typeof completionCalls)[number]) => {
       const args = (tc.input ?? {}) as Record<string, unknown>;
       return typeof args.message === "string" && Boolean(args.message.trim());
-    });
+    };
+    const completeCall = completionCalls.find(hasCompletionReply);
+
+    // Pair discarded completions before either handoff: a proposed completion
+    // can be rejected by the caller and resumed just like external input.
+    // The selected call stays unresolved for the caller's validation result.
+    const discardedCompletions = completionCalls.filter((tc) =>
+      tc !== completeCall && !result.steps.some((step) =>
+        step.toolResults.some((tr) => tr.toolCallId === tc.toolCallId)
+      )
+    );
+    if (discardedCompletions.length > 0) {
+      session.messages.push({
+        role: "tool",
+        content: discardedCompletions.map((tc) => ({
+          type: "tool-result" as const,
+          toolCallId: tc.toolCallId,
+          toolName: tc.toolName,
+          output: {
+            type: "error-text" as const,
+            value: hasCompletionReply(tc)
+              ? "Another complete_task call was selected for validation"
+              : invalidCompletionError,
+          },
+        })),
+      });
+    }
 
     if (completeCall) {
       const args = (completeCall.input ?? {}) as Record<string, unknown>;
@@ -473,23 +499,6 @@ export function createAgentLoop(
       });
 
       if (unresolvedToolCalls.length > 0) {
-        // Pair manually rejected completions before the external-input resume.
-        // Otherwise the next SDK request fails with MissingToolResultsError.
-        const rejectedCompletions = lastStep.toolCalls.filter((tc) =>
-          tc.toolName === "complete_task" && !tc.invalid &&
-          !lastStep.toolResults.some((tr) => tr.toolCallId === tc.toolCallId)
-        );
-        if (rejectedCompletions.length > 0) {
-          session.messages.push({
-            role: "tool",
-            content: rejectedCompletions.map((tc) => ({
-              type: "tool-result" as const,
-              toolCallId: tc.toolCallId,
-              toolName: tc.toolName,
-              output: { type: "error-text" as const, value: invalidCompletionError },
-            })),
-          });
-        }
         return {
           type: "tool_calls",
           toolCalls: unresolvedToolCalls.map((tc) => ({
