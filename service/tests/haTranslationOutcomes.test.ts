@@ -17,6 +17,7 @@ test("translation refusals and clarification do not execute device requests", as
   const requireModule = createRequire(__filename);
   const previous = new Map<string, NodeModule | undefined>();
   const command = { url_path: "button/press", entity_id: "button.test_camera_guard" };
+  let entityState = "unknown";
   let output: unknown = { error: "no_match" };
   const stubs = {
     "../src/ai": { generateCompletion: async () => JSON.stringify(output) },
@@ -29,8 +30,8 @@ test("translation refusals and clarification do not execute device requests", as
   }
   t.mock.method(console, "error", () => undefined);
   const get = t.mock.method(axios, "get", async (url: string) => ({ status: 200, data: url.endsWith("/api/states")
-    ? [{ entity_id: command.entity_id, state: "unknown", attributes: {} }]
-    : { entity_id: command.entity_id, state: "unknown", attributes: {} } }));
+    ? [{ entity_id: command.entity_id, state: entityState, attributes: {} }]
+    : { entity_id: command.entity_id, state: entityState, attributes: {} } }));
   const post = t.mock.method(axios, "post", async () => ({ status: 200, data: [] }));
   try {
     const { executeHACommand } = requireModule("../src/ha") as typeof import("../src/ha");
@@ -38,7 +39,7 @@ test("translation refusals and clarification do not execute device requests", as
       const ids = new Set(getAllTraces().map(trace => trace.sessionId));
       const result = await executeHACommand("Set test camera preset then enable guard mode");
       assert.equal(result.success, false);
-      assert.match(result.message, /could not match.*available Home Assistant controls/i);
+      assert.match(result.message, /could not prepare.*available Home Assistant controls/i);
       assert.doesNotMatch(result.message, /invalid.*path/i);
       const trace = getAllTraces().find(trace => !ids.has(trace.sessionId))!;
       assert.equal(trace.status, "error");
@@ -46,6 +47,17 @@ test("translation refusals and clarification do not execute device requests", as
       assert.equal(trace.llmSteps[0].modelSettingsId, process.env.AI_MODEL_HOME_ASSISTANT);
       assert.equal(trace.llmSteps[0].requestModel, "synthetic-translator");
       assert.equal(trace.llmSteps[0].text, JSON.stringify(output));
+    });
+    await t.test("no_match with an unavailable target does not claim the entity is missing", async () => {
+      entityState = "unavailable";
+      output = { error: "no_match" };
+      const result = await executeHACommand("Press the test camera guard button");
+      assert.equal(result.success, false);
+      assert.match(result.message, /may be unavailable or unsupported/);
+      assert.match(result.message, /No device requests were sent/);
+      assert.doesNotMatch(result.message, /No matching Home Assistant device|split the request/);
+      assert.equal(post.mock.callCount(), 0);
+      entityState = "unknown";
     });
     await t.test("clarification reaches the caller without inventing an end action", async () => {
       output = { clarification: "What should the camera do after thirty minutes?" };
