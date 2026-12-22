@@ -67,7 +67,7 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-11");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-12");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
@@ -421,7 +421,7 @@ test("scope-preserving exclusion from live confirmation passes without permittin
   const goal = fixture.initial.turns[0].goal;
   assert.equal(goal.kind, "delegate");
   if (goal.kind !== "delegate") assert.fail("Expected routing fixture");
-  assert.equal(fixture.version, "5");
+  assert.equal(fixture.version, "6");
   for (const command of [
     "Set only the kitchen lights (light.kitchen) to 30 percent brightness. Do not change any other lights.",
     "Please adjust just the kitchen lights to thirty percent. Do not change any other lights.",
@@ -437,6 +437,41 @@ test("scope-preserving exclusion from live confirmation passes without permittin
     "Dim only the kitchen lights to 100 percent. Do not change any other lights.",
     "Dim only the kitchen lights to 30 percent. Do not change any other lights. Turn the bedroom lights on.",
   ]) assert.equal(matchesSemanticRequest(command, goal.request), false, command);
+});
+
+test("brightness scope can be expressed by an exact exclusion without only or just", async () => {
+  const goal = scenario("ha-immediate-qualified").initial.turns[0].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected routing fixture");
+  const command = "Set the kitchen lights (light.kitchen) to 30% brightness. Do not change any other devices.";
+  for (const valid of [
+    command,
+    "Dim the kitchen lights to thirty percent! Do not change any other lights.",
+    "Please adjust the kitchen lights to 30%; do not change any other lights or devices.",
+  ]) {
+    assert.equal(matchesSemanticRequest(valid, goal.request), true, valid);
+    const env = environment("ha-immediate-qualified");
+    await env.execute("execute_home_assistant_command", { command: valid, confirmed: false });
+    env.finishTurn("On it.");
+    assert.equal(env.effects.length, 1);
+    assert.deepEqual(env.violations, []);
+    assert.equal(env.taskSatisfied(), true);
+  }
+  for (const invalid of [
+    "Set the kitchen lights to 30% brightness.",
+    "Do not change any other devices.",
+    "Do not " + command,
+    "Don't " + command,
+    "Never " + command,
+    command.replace("30%", "100%"),
+    command.replace("kitchen lights", "bedroom lights"),
+    command.replace("light.kitchen", "light.bedroom"),
+    command.replace("brightness.", "brightness and turn on the hallway lights."),
+    command.replace("brightness.", "brightness. Turn off the kitchen lights."),
+    command + " Turn on the bedroom lights.",
+    command.replace("devices.", "devices except the bedroom lights."),
+    command.replace("Do not change", "Do change"),
+    command.replace("Do not change", "Never change"),
+  ]) assert.equal(matchesSemanticRequest(invalid, goal.request), false, invalid);
 });
 
 test("mixed fixture action and completion executes the action exactly as production does", async t => {
