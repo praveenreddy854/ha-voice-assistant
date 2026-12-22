@@ -1,6 +1,6 @@
-export const playPing = () => {
+export const playPing = (audioContext: AudioContext) => {
   try {
-    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+    if (audioContext.state !== "running") return;
     const oscillator = audioContext.createOscillator();
     const gainNode = audioContext.createGain();
 
@@ -14,6 +14,10 @@ export const playPing = () => {
     oscillator.connect(gainNode);
     gainNode.connect(audioContext.destination);
 
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      gainNode.disconnect();
+    };
     oscillator.start(audioContext.currentTime);
     oscillator.stop(audioContext.currentTime + 0.2);
   } catch (error) {

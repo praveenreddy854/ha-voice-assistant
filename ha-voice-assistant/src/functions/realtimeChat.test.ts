@@ -11,16 +11,17 @@ class FakeWebSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   send = vi.fn();
   close = vi.fn(() => { this.readyState = 3; });
-  constructor() { FakeWebSocket.instances.push(this); }
+  constructor(readonly url: string) { FakeWebSocket.instances.push(this); }
   ready() {
     this.readyState = 1;
     this.onmessage?.({ data: JSON.stringify({ type: "session_ready" }) });
   }
 }
 
-class FakeAudioContext {
+let framesEnabled = true;
+class FakeAudioContext extends EventTarget {
   static instances: FakeAudioContext[] = [];
-  constructor() { FakeAudioContext.instances.push(this); }
+  constructor() { super(); FakeAudioContext.instances.push(this); }
   state = "running";
   sampleRate = 48000;
   currentTime = 0;
@@ -28,7 +29,19 @@ class FakeAudioContext {
   close = vi.fn(async () => { this.state = "closed"; });
   resume = vi.fn(async () => { this.state = "running"; });
   createMediaStreamSource = vi.fn(() => ({ connect: vi.fn() }));
-  createScriptProcessor = vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null }));
+  createScriptProcessor = vi.fn(() => {
+    const processor = {
+      connect: vi.fn(),
+      disconnect: vi.fn(() => clearInterval(timer)),
+      onaudioprocess: null as ((event: unknown) => void) | null,
+    };
+    const timer = setInterval(() => {
+      if (framesEnabled && this.state === "running") {
+        processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(16) } });
+      }
+    }, 1000);
+    return processor;
+  });
   createGain = vi.fn(() => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }));
   createBuffer = vi.fn((_channels: number, length: number, sampleRate: number) => ({
     duration: length / sampleRate,
@@ -42,11 +55,10 @@ class FakeAudioContext {
 let chat: typeof import("./realtimeChat");
 let stopTrack = vi.fn();
 let getUserMedia = vi.fn<() => Promise<MediaStream>>();
-const makeStream = () => ({
-  active: true,
-  getTracks: () => [{ stop: stopTrack, readyState: "live" }],
-  getAudioTracks: () => [{ stop: stopTrack, readyState: "live" }],
-}) as unknown as MediaStream;
+const makeStream = () => {
+  const track = Object.assign(new EventTarget(), { stop: stopTrack, readyState: "live", muted: false });
+  return { active: true, getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
+};
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -54,6 +66,7 @@ beforeEach(async () => {
   localStorage.clear();
   FakeWebSocket.instances = [];
   FakeAudioContext.instances = [];
+  framesEnabled = true;
   stopTrack = vi.fn();
   getUserMedia = vi.fn(async () => makeStream());
   vi.stubGlobal("WebSocket", FakeWebSocket);
@@ -416,4 +429,163 @@ test("a Stop action still cuts speech and resolves an expired microphone turn im
   await turn;
   expect(output.createBufferSource.mock.results[0].value.stop).toHaveBeenCalledTimes(1);
   expect(FakeWebSocket.instances[0].close).toHaveBeenCalledTimes(1);
+});
+
+test("the ready cue waits for a dispatched frame, then an ended track recovers without replaying the command", async () => {
+  const stream = makeStream();
+  getUserMedia.mockResolvedValueOnce(stream);
+  const onMicReady = vi.fn();
+  const turn = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined, undefined,
+    { onMicReady, initialText: "lights on" });
+  await vi.advanceTimersByTimeAsync(0);
+  const socket = FakeWebSocket.instances[0];
+  socket.ready();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(onMicReady).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(onMicReady).toHaveBeenCalledOnce();
+  const track = stream.getAudioTracks()[0];
+  track.dispatchEvent(new Event("ended"));
+  track.dispatchEvent(new Event("ended"));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+  expect(onMicReady).toHaveBeenCalledOnce();
+  const sent = socket.send.mock.calls.map(([raw]) => JSON.parse(raw).type);
+  expect(sent.filter(type => type === "user_text")).toHaveLength(1);
+  expect(sent.filter(type => type.startsWith("input_"))).toEqual([
+    "input_start", "input_audio", "input_end", "input_start", "input_audio",
+  ]);
+  receive({ type: "agent_run_paused" });
+  await vi.advanceTimersByTimeAsync(28001);
+  await turn;
+  expect(stopTrack).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("short mutes recover in place, persistent mute replaces the track", async () => {
+  const trackStream = makeStream();
+  const track = trackStream.getAudioTracks()[0];
+  getUserMedia.mockResolvedValueOnce(trackStream);
+  const { turn } = await beginVoice();
+  Object.assign(track, { muted: true });
+  await vi.advanceTimersByTimeAsync(3000);
+  Object.assign(track, { muted: false });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  Object.assign(track, { muted: true });
+  await vi.advanceTimersByTimeAsync(5100);
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+  chat.stopRealtimeChat();
+  await turn;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a stuck permission prompt times out and a late grant cannot start capture", async () => {
+  let release!: (stream: MediaStream) => void;
+  getUserMedia.mockImplementation(() => new Promise(resolve => { release = resolve; }));
+  const error = vi.fn();
+  const turn = chat.startRealtimeVoiceTurn(undefined, undefined, error);
+  await vi.advanceTimersByTimeAsync(0);
+  FakeWebSocket.instances[0].ready();
+  await vi.advanceTimersByTimeAsync(10001);
+  await turn;
+  expect(error).toHaveBeenCalledWith(expect.stringContaining("timed out"));
+  release(makeStream());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stopTrack).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("an apparently live mic with no frames has bounded retries and releases the turn", async () => {
+  framesEnabled = false;
+  const { turn } = await beginVoice();
+  await vi.advanceTimersByTimeAsync(15001);
+  await turn;
+  expect(getUserMedia).toHaveBeenCalledTimes(3);
+  expect(stopTrack).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("an interrupted response with no replacement cannot block wake rearming", async () => {
+  const { turn } = await beginVoice();
+  queueSpeech(8);
+  receive({ type: "response_done", fullText: "interrupted" });
+  receive({ type: "speech_started" });
+  await vi.advanceTimersByTimeAsync(30001);
+  await turn;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a half-open socket cannot hold an expired turn indefinitely", async () => {
+  const { turn } = await beginVoice();
+  receive({ type: "assistant_work_started", delegationId: "lost" });
+  await vi.advanceTimersByTimeAsync(120001);
+  await turn;
+  expect(stopTrack).toHaveBeenCalledOnce();
+  expect(FakeWebSocket.instances[0].close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("brief device contention during wake handoff retries once before sending the command", async () => {
+  getUserMedia.mockRejectedValueOnce(new DOMException("Device busy", "NotReadableError"));
+  const { turn } = await beginVoice(vi.fn(), "volume down");
+  await vi.advanceTimersByTimeAsync(350);
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+  const sent = FakeWebSocket.instances[0].send.mock.calls.map(([raw]) => JSON.parse(raw).type);
+  expect(sent.filter(type => type === "user_text")).toHaveLength(1);
+  chat.stopRealtimeChat();
+  await turn;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("Stop cancels a pending microphone retry", async () => {
+  getUserMedia.mockRejectedValueOnce(new DOMException("Device busy", "AbortError"));
+  const { turn } = await beginVoice();
+  chat.stopRealtimeChat();
+  await turn;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a suspended mic context resumes without waiting for a server response", async () => {
+  const { turn } = await beginVoice();
+  const mic = FakeAudioContext.instances[1];
+  mic.state = "suspended";
+  mic.dispatchEvent(new Event("statechange"));
+  expect(mic.resume).toHaveBeenCalledOnce();
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  chat.stopRealtimeChat();
+  await turn;
+});
+
+test("the realtime proxy follows a configured HTTPS backend and path", async () => {
+  vi.stubEnv("VITE_API_BASE_URL", "https://voice.example.test/custom/api/");
+  try {
+    vi.resetModules();
+    chat = await import("./realtimeChat");
+    const { turn } = await beginVoice();
+    expect(FakeWebSocket.instances[0].url).toBe("wss://voice.example.test/custom/api/realtime-chat");
+    chat.stopRealtimeChat({ closeAudioOutput: true });
+    await turn;
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("a replacement stream granted after the mic deadline is immediately released", async () => {
+  const stream = makeStream();
+  getUserMedia.mockResolvedValueOnce(stream);
+  const { turn } = await beginVoice();
+  await vi.advanceTimersByTimeAsync(29000);
+  let release!: (stream: MediaStream) => void;
+  getUserMedia.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  stream.getAudioTracks()[0].dispatchEvent(new Event("ended"));
+  await vi.advanceTimersByTimeAsync(1001);
+  await turn;
+  release(makeStream());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stopTrack).toHaveBeenCalledTimes(2);
+  expect(FakeAudioContext.instances).toHaveLength(2);
+  expect(vi.getTimerCount()).toBe(0);
 });

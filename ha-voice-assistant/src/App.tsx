@@ -4,12 +4,10 @@ import Chat from "./Chat";
 import { Message } from "./types/chat";
 import { useWakeWordListener } from "./hooks/useWakeWordListener";
 import { useVoiceWakeLock } from "./hooks/useVoiceWakeLock";
-import {
-  playAudioFromBuffer,
-  synthesizeTextToBuffer,
-} from "./functions/textToSpeech";
 import { noteAnnouncement } from "./utils/recentAnnouncements";
 import {
+  announcements,
+  getOutput,
   prepareRealtimeAudioOutput,
   pauseActiveAgentRun,
   setAsyncAssistantSpeechEndHandler,
@@ -76,17 +74,7 @@ function App() {
     setMessages((prevMessages) => [...prevMessages, message]);
 
     if (message.sender === "assistant" && message.messageToAnnounce) {
-      // Record what we're about to speak so mic-recognized echo can be ignored.
-      noteAnnouncement(message.messageToAnnounce);
-      const { audioBuffer } = await synthesizeTextToBuffer({
-        text: message.messageToAnnounce,
-      });
-
-      if (!audioBuffer) {
-        console.error("Failed to synthesize text to audio buffer");
-        return;
-      }
-      playAudioFromBuffer(audioBuffer);
+      announcements.enqueue(message.messageToAnnounce);
     }
   }, []);
 
@@ -145,11 +133,12 @@ function App() {
     const version = ++voiceTurnVersion.current;
     isListeningForWakeWord.current = false;
     setIsWakeWordMode(false);
-    setIsListening(true);
+    setIsListening(false);
     setIsGestureCameraActive(true);
-    if (chime) playPing();
+
     let fullTranscript = "";
     let asyncJobStarted = false;
+    let micReady = false;
     stopWakeListener().then(() => {
       if (!assistantEnabled.current || lifecycle !== assistantLifecycle.current || version !== voiceTurnVersion.current) return;
       return startRealtimeVoiceTurn(
@@ -186,9 +175,14 @@ function App() {
           hasActiveAgentRun.current = false;
         },
         {
+          onMicReady: () => {
+            micReady = true;
+            setIsListening(true);
+            if (chime && !initialText) playPing(getOutput());
+          },
           onListeningWindowChange: (remaining) => {
             setCountdown(remaining);
-            setIsListening(remaining !== null);
+            if (remaining === null) setIsListening(false);
           },
           initialText,
         }
@@ -202,7 +196,7 @@ function App() {
       if (!asyncJobStarted) {
         stopRealtimeChat();
       }
-      playPing();
+      if (micReady) playPing(getOutput());
       startWakeWordListening();
     });
   }, [handleRecognizedText, startWakeWordListening, stopWakeListener]);
@@ -268,7 +262,7 @@ function App() {
       if (followupExpected) {
         enterVoiceTurn();
       } else {
-        playPing();
+        playPing(getOutput());
         startWakeWordListening();
       }
     });
@@ -306,20 +300,14 @@ function App() {
 
   React.useEffect(() => {
     if (finalTranscript) {
-      console.log(
-        "Transcript received:",
-        finalTranscript,
-        "isListeningForWakeWord:",
-        isListeningForWakeWord.current
-      );
       const lower = finalTranscript.toLocaleLowerCase();
       const wakeMatch = lower.match(
-        /^\s*(?:hey[,\s]+|ok[,\s]+)?assistant\b[,.\s]*(.*)$/
+        /^\s*(?:hey[,\s]+|ok[,\s]+)?assistant\b[,.!?;:\s]*(.*)$/
       );
       if (wakeMatch && assistantEnabled.current && isListeningForWakeWord.current) {
         const lifecycle = assistantLifecycle.current;
+        const version = ++voiceTurnVersion.current;
         const trailing = wakeMatch[1]?.trim() ?? "";
-        console.log("Wake word detected:", finalTranscript, "trailing:", trailing);
         handleRecognizedText({ sender: "user", text: finalTranscript });
         const pauseRequest = hasActiveAgentRun.current
           ? pauseActiveAgentRun().catch((error) => {
@@ -335,11 +323,10 @@ function App() {
         setIsWakeWordMode(false);
 
         Promise.all([stopWakeListener(), pauseRequest]).then(() => {
-          if (!assistantEnabled.current || lifecycle !== assistantLifecycle.current) return;
+          if (!assistantEnabled.current || lifecycle !== assistantLifecycle.current || version !== voiceTurnVersion.current) return;
           if (trailing) {
             // Open the command mic before sending the captured text so the
             // assistant can be interrupted throughout its first response.
-            console.log("Routing trailing text as command:", trailing);
             enterVoiceTurn(trailing);
           } else {
             // Bare wake word — open the realtime mic for the next utterance.
