@@ -24,7 +24,6 @@ import { playPing } from "./functions/chime";
 import TeachingModeUI from "./components/TeachingModeUI";
 import Header, { ActiveView } from "./components/Header";
 import ScheduledTasksPage from "./pages/ScheduledTasksPage";
-import HandGestureDetector from "./skills/gestures/HandGestureDetector";
 import { BASE_URL } from "./functions/httpUtils";
 
 function App() {
@@ -32,7 +31,6 @@ function App() {
   const [isListening, setIsListening] = useState(false);
   const [isWakeWordMode, setIsWakeWordMode] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [isGestureCameraActive, setIsGestureCameraActive] = useState(false);
   const [showTeachingUI, setShowTeachingUI] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>("main");
   const isListeningForWakeWord = useRef(false);
@@ -59,7 +57,6 @@ function App() {
     setIsListening(false);
     setCountdown(null);
     setIsWakeWordMode(false);
-    setIsGestureCameraActive(false);
   }, [stopWakeListener]);
 
   useEffect(() => {
@@ -133,7 +130,6 @@ function App() {
 
   const startWakeWordListening = useCallback(() => {
     if (!assistantEnabled.current) return;
-    setIsGestureCameraActive(false);
     isListeningForWakeWord.current = true;
     setIsWakeWordMode(true);
     startWakeListener();
@@ -146,7 +142,6 @@ function App() {
     isListeningForWakeWord.current = false;
     setIsWakeWordMode(false);
     setIsListening(true);
-    setIsGestureCameraActive(true);
     if (chime) playPing();
     let fullTranscript = "";
     let asyncJobStarted = false;
@@ -198,7 +193,6 @@ function App() {
       setIsListening(false);
       setCountdown(null);
       isListeningForWakeWord.current = true;
-      setIsGestureCameraActive(false);
       if (!asyncJobStarted) {
         stopRealtimeChat();
       }
@@ -220,7 +214,6 @@ function App() {
       setIsWakeWordMode(false);
       setIsListening(false);
       setCountdown(null);
-      setIsGestureCameraActive(false);
       await stopWakeListener();
       if (lifecycle !== assistantLifecycle.current || version !== voiceTurnVersion.current) return;
       handleRecognizedText({ sender: "user", text });
@@ -487,35 +480,6 @@ function App() {
             📚 Open Teaching Mode
           </button>
         </div>
-      </div>
-
-      {/* Gesture Detection Section */}
-      <div
-        style={{
-          marginTop: "40px",
-          borderTop: "2px solid #e0e0e0",
-          paddingTop: "30px",
-          width: "100%",
-          maxWidth: "1200px",
-        }}
-      >
-        <h2
-          style={{
-            marginBottom: "30px",
-            color: "#1e293b",
-            fontSize: "28px",
-            fontWeight: "700",
-            textAlign: "center",
-            background: "linear-gradient(135deg, #7c3aed 0%, #a855f7 100%)",
-            WebkitBackgroundClip: "text",
-            WebkitTextFillColor: "transparent",
-            backgroundClip: "text",
-          }}
-        >
-          🤲 Gesture Control
-        </h2>
-
-        <HandGestureDetector active={isGestureCameraActive} />
       </div>
       </>
       )}

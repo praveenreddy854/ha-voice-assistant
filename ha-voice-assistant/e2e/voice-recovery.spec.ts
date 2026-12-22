@@ -118,12 +118,15 @@ test("clearing ordinary speech does not restart recognition and Stop cancels a p
 
 async function mockCommandAudio(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const state = { micOpen: false, stoppedSources: 0 };
+    const state = { micOpen: false, videoRequests: 0, stoppedSources: 0 };
     Object.assign(window, { testAudio: state });
     // Use the browser's audio graph and a silent synthetic microphone stream.
     // The recognizer and proxy events are supplied explicitly by this test.
     navigator.mediaDevices.getUserMedia = async (constraints) => {
-      if (constraints?.video) throw new DOMException("Test camera disabled", "NotAllowedError");
+      if (constraints?.video) {
+        state.videoRequests++;
+        throw new DOMException("Test camera disabled", "NotAllowedError");
+      }
       const context = new AudioContext();
       const destination = context.createMediaStreamDestination();
       state.micOpen = true;
@@ -144,6 +147,7 @@ async function mockCommandAudio(page: Page): Promise<void> {
 test("a same-breath command can be interrupted while its completed response is still playing", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/camera/config", route => route.fulfill({ json: { onDevice: true } }));
   await mockCommandAudio(page);
   let socket!: WebSocketRoute;
   const requests: Array<{ type: string; text?: string }> = [];
@@ -172,6 +176,7 @@ test("a same-breath command can be interrupted while its completed response is s
   expect(await page.evaluate(() => (window as any).testAudio.micOpen)).toBe(false);
   await expect(page.getByText("Assistant stop it", { exact: true })).toBeVisible();
   await expect(page.getByText("A long story that should be interrupted", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).testAudio.videoRequests)).toBe(0);
   expect(errors).toEqual([]);
 });
 
