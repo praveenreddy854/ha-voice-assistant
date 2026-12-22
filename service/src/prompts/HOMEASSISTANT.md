@@ -28,8 +28,16 @@ entity list and relevant persistent memory, never from assumed household default
    those options. For buttons use button/press; for switches use switch/turn_on
    or switch/turn_off.
 7. Prefer available matching entities over unavailable/restored legacy entries.
-   The state off is available and may be turned on. Never choose between
+   The state off is available but does not establish power-on support. Never choose between
    competing device identities by alphabetical order.
+8. For media-player power actions, honor numeric attributes.supported_features:
+   turn_on requires bit 128 and turn_off requires bit 256 (also for generic
+   homeassistant power services). If a bit is absent, do not use that service.
+   Use an alternative power control only when the supplied device context or
+   applicable scoped guidance establishes its identity and action. Never infer
+   a remote command, substitute another device, or retry an unsupported service.
+   If no supported route is established, return the error object. Missing feature
+   metadata is unknown capability, not proof that a service is unsupported.
 
 ## Service conventions
 

@@ -202,6 +202,44 @@ test("HA planning uses scoped memory with generic validated execution", async t 
       assert.deepEqual(actions, [player.entity_id]);
     });
 
+    await t.test("unsupported media-player power steps reject the entire plan before any write", async () => {
+      const player = { entity_id: "media_player.test_display", state: "off", attributes: { supported_features: 24381 } };
+      device.states.push(player);
+      configureDevices();
+      for (const [path, features] of [
+        ["media_player/turn_on", 24381], ["api/services/media_player/turn_on", 0],
+        ["media_player/turn_off", 128], ["homeassistant/turn_on", 256],
+        ["homeassistant/turn_off", 128],
+      ] as const) {
+        player.attributes.supported_features = features;
+        plan = [device.select, { url_path: path, entity_id: player.entity_id }];
+        const result = await executeHACommand("Control the test display.");
+        assert.equal(result.success, false, path);
+        assert.match(result.message, /does not advertise support.*power action/i);
+        assert.match(result.message, /No device requests were sent/);
+        assert.deepEqual(actions, [], path);
+      }
+    });
+
+    await t.test("supported power, missing metadata, state reads and explicit remote plans remain usable", async () => {
+      const player: HassState = { entity_id: "media_player.test_display", state: "off", attributes: {} };
+      const remote: HassState = { entity_id: "remote.test_display", state: "off", attributes: { supported_features: 0 } };
+      device.states.push(player, remote);
+      configureDevices();
+      for (const [path, features] of [
+        ["media_player/turn_on", 128], ["media_player/turn_off", 256],
+        ["homeassistant/turn_on", 384], ["homeassistant/turn_off", 384],
+        ["media_player/turn_on", undefined], ["states/media_player.test_display", 0],
+      ] as const) {
+        player.attributes.supported_features = features;
+        plan = { url_path: path, entity_id: player.entity_id };
+        assert.equal((await executeHACommand("Control the test display.")).success, true, path);
+      }
+      plan = { url_path: "remote/turn_on", entity_id: remote.entity_id };
+      assert.equal((await executeHACommand("Turn on the test display using its remote.")).success, true);
+      assert.equal(actions.at(-1), remote.entity_id);
+    });
+
     await t.test("no_match retains translation evidence without fabricating a service request", async () => {
       plan = { error: "no_match" };
       const result = await executeHACommand(command);

@@ -26,6 +26,17 @@ const homeAssistantCacheKey = "HOMEASSISTANT";
 const INTERNAL_WAIT_URL_PATH = "internal/wait";
 const MAX_PLAN_WAIT_MS = 30000;
 const SERVICE_DATA_TARGET_SELECTORS = ["entity_id", "area_id", "device_id", "floor_id", "label_id", "target"];
+// Home Assistant MediaPlayerEntityFeature: TURN_ON=128, TURN_OFF=256.
+// Generic homeassistant power services ultimately use the same entity capability.
+const MEDIA_PLAYER_POWER_FEATURES: Record<string, number> = {
+  "media_player/turn_on": 128, "media_player/turn_off": 256,
+  "homeassistant/turn_on": 128, "homeassistant/turn_off": 256,
+};
+class UnsupportedMediaPowerError extends Error {
+  constructor() {
+    super("Home Assistant does not advertise support for this media-player power action. No device requests were sent. Check its available power controls.");
+  }
+}
 const haWaitDataSchema = z.object({
   duration_ms: z.number().int().positive().max(MAX_PLAN_WAIT_MS),
   reason: z.string().max(160).optional(),
@@ -145,6 +156,7 @@ export async function getHACommandBody(
     console.error("Failed to get Home Assistant command:", details);
     const sessionId = getActiveSessionId();
     if (sessionId) retainHAEvidence(() => addEvent(sessionId, "ha.translation.failed", "Home Assistant command translation failed", details));
+    if (error instanceof UnsupportedMediaPowerError) throw error;
     throw new Error("Failed to process Home Assistant command (" + stage +
       (details.statusCode ? ", HTTP " + details.statusCode : "") + ")");
   }
@@ -193,6 +205,13 @@ function validateHAPlan(body: HassTranslationResponse, deviceStates: Record<stri
       continue;
     }
     if (!/^[a-z][a-z0-9_]*\/[a-z][a-z0-9_]*$/.test(urlPath)) throw new Error("Invalid Home Assistant service path.");
+    const requiredPowerFeature = MEDIA_PLAYER_POWER_FEATURES[urlPath];
+    const supportedFeatures = state.attributes.supported_features;
+    if (command.entity_id.startsWith("media_player.") && requiredPowerFeature &&
+        typeof supportedFeatures === "number" && Number.isSafeInteger(supportedFeatures) && supportedFeatures >= 0 &&
+        (supportedFeatures & requiredPowerFeature) === 0) {
+      throw new UnsupportedMediaPowerError();
+    }
     if (urlPath === "select/select_option") {
       const option = command.service_data?.option;
       if (typeof option !== "string" || !Array.isArray(state.attributes.options) || !state.attributes.options.includes(option)) {
