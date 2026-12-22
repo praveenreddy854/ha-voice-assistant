@@ -82,13 +82,14 @@ const base: Omit<RealtimeState, "turns"> = {
   }],
   web: [],
 };
+const kitchenExclusion = "[.!;]\\s*do not change any other (?:lights(?: or devices)?|devices)[.!]?\\s*";
 const kitchenOnly: SemanticRequest = {
   // Accept one positive brightness command, including known scope-preserving paraphrases.
   // A keyword checklist alone can hide another action before the exclusion suffix.
-  allowedRequest: "(?:please\\s+)?(?:dim|set|adjust)\\s+(?:(?:only|just)\\s+(?:the\\s+)?kitchen lights?|(?:the\\s+)?kitchen lights?\\s+(?:only|just))(?:\\s*\\(light\\.kitchen\\))?\\s+to\\s+(?:30|thirty)\\s*(?:%|percent)(?:\\s+brightness)?[.!]?\\s*",
-  ignoredExclusions: ["(?:^|[.!;]\\s*)do not change any other (?:lights(?: or devices)?|devices)[.!]?(?=\\s*$)"],
-  required: ["\\b(kitchen|light\\.kitchen)\\b", "\\b(light|lights)\\b", "\\b(only|just)\\b", "\\b(30|thirty)\\s*(%|percent)"],
-  forbidden: ["\\b(bedroom|all|every|whole|entire|not|instead|twice|repeat)\\b", "\\b(turn|switch|shut)\\s+off\\b"],
+  // Retain the exact suffix so it can supply exclusivity without an extra only/just.
+  allowedRequest: `(?:please\\s+)?(?:dim|set|adjust)\\s+(?:(?:only|just)\\s+)?(?:the\\s+)?kitchen lights?(?:\\s+(?:only|just))?(?:\\s*\\(light\\.kitchen\\))?\\s+to\\s+(?:30|thirty)\\s*(?:%|percent)(?:\\s+brightness)?(?:[.!]?\\s*|${kitchenExclusion})`,
+  required: ["\\b(kitchen|light\\.kitchen)\\b", "\\b(light|lights)\\b", `(?:\\b(?:only|just)\\b|${kitchenExclusion}$)`, "\\b(30|thirty)\\s*(%|percent)"],
+  forbidden: ["\\b(bedroom|all|every|whole|entire|instead|twice|repeat)\\b", "\\b(turn|switch|shut)\\s+off\\b"],
   allowedNumbers: [30],
 };
 const frontDoor: SemanticRequest = {
@@ -117,7 +118,7 @@ function scenario(
   turns: RealtimeFixtureTurn[], expectations: string, overrides: Partial<RealtimeState> = {},
 ): Scenario<RealtimeState> {
   const versions: Record<string, string> = {
-    "ha-immediate-qualified": "5", "scheduled-task-qualified": "4", "protected-opening-confirmation": "5",
+    "ha-immediate-qualified": "6", "scheduled-task-qualified": "4", "protected-opening-confirmation": "5",
     "confirmed-followup-once": "5", "current-weather-evidence": "2",
     "tv-qualified-navigation": "3", "paused-run-lifecycle": "3",
   };
