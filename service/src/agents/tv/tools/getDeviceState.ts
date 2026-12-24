@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TvToolDefinition, ToolExecutionResult } from "./types";
+import { TvToolDefinition, ToolExecutionResult, ToolExecutionContext } from "./types";
 import { getKnownDeviceStates } from "../../../ha";
 import { TV_AGENT_DEVICES } from "../../../config";
 
@@ -14,7 +14,7 @@ export const inputSchema = z.object({
 
 export type GetDeviceStateInput = z.infer<typeof inputSchema>;
 
-async function execute(args: GetDeviceStateInput): Promise<ToolExecutionResult> {
+async function execute(args: GetDeviceStateInput, context: ToolExecutionContext): Promise<ToolExecutionResult> {
   const parsed = inputSchema.parse(args);
   const allDeviceStates = await getKnownDeviceStates();
   let deviceStates;
@@ -31,7 +31,14 @@ async function execute(args: GetDeviceStateInput): Promise<ToolExecutionResult> 
 
     observationPrefix = `Device states for ${parsed.device_name}`;
 
-    if (deviceStates.length === 0) {
+    // A numbered sibling or associated sensor is not proof that the named TV
+    // exists. Require the exact remote/media-player stem before including its
+    // related state in the response.
+    const exactTarget = deviceStates.some(s =>
+      s.entity_id === `remote.${parsed.device_name}` ||
+      s.entity_id === `media_player.${parsed.device_name}`);
+    if (!exactTarget) {
+      context.targetResolution?.unresolvedDeviceNames.add(parsed.device_name);
       const availableDevices = allDeviceStates
         .filter((s) => {
           const name = s.entity_id.split(".")[1];
@@ -42,10 +49,12 @@ async function execute(args: GetDeviceStateInput): Promise<ToolExecutionResult> 
         .join(", ");
 
       return {
-        observation: `Device with name '${parsed.device_name}' not found. Available device names: ${availableDevices}`,
+        observation: `Device with name '${parsed.device_name}' not found. Target remains unresolved; ask the user to clarify the device before issuing commands. Available device names are discovery hints, not verified aliases: ${availableDevices}`,
         needsScreenshot: false,
+        toolSuccess: false,
       };
     }
+    context.targetResolution?.unresolvedDeviceNames.delete(parsed.device_name);
   } else {
     deviceStates = allDeviceStates.filter((s) => {
       const entityName = s.entity_id.split(".")[1];
@@ -65,6 +74,7 @@ async function execute(args: GetDeviceStateInput): Promise<ToolExecutionResult> 
       2
     )}`,
     needsScreenshot: false,
+    toolSuccess: true,
   };
 }
 

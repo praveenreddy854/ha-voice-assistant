@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import express from "express";
+import { evaluateOnline } from "../src/evals/online/quality";
 import { computeTaskScore, SCORING_VERSION } from "../src/evals/scoring";
 import { GRADER_VERSION, JUDGE_PROMPT, makeJudge, RECORDED_JUDGE_PROMPT, validateGrade } from "../src/evals/judge";
 import { fidelityPairs } from "../src/evals/analytics";
@@ -296,4 +297,45 @@ test("scores survive every recorded API surface and schedule status is read-only
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+for (const insufficient of [false, true]) {
+  test(`online TV evaluation revalidates server-scored judge output (${insufficient ? "unscored" : "scored"})`, async () => {
+    const input = assessment();
+    const raw = grade("complete", ["moderate"]);
+    if (insufficient) raw.scoringAssessment!.evidence.execution.sufficient = false;
+    let calls = 0;
+    const judge = makeJudge(async () => { calls++; return { output: raw, usage: { totalTokens: 7 } }; });
+    const result = await evaluateOnline(input, judge, judge, new AbortController().signal);
+    assert.equal(calls, 2);
+    assert.equal(result.score, insufficient ? null : 85);
+    assert.equal(result.primary.score?.status, insufficient ? "unscored" : "scored");
+    assert.deepEqual(result.primary.score, result.reviewer.score);
+    assert.deepEqual(result.disagreements, []);
+    assert.equal(result.reviewRequired, false);
+    assert.equal(result.usage?.totalTokens, 14);
+  });
+}
+
+test("online TV revalidation recomputes injected scores and still checks citations", async () => {
+  const raw = grade("complete", ["moderate"]);
+  const prevalidated = validateGrade(raw, assessment());
+  prevalidated.score = { ...prevalidated.score!, value: 100 } as typeof prevalidated.score;
+  const judge = async () => ({ grade: prevalidated });
+  const result = await evaluateOnline(assessment(), judge, judge, new AbortController().signal);
+  assert.equal(result.score, 85);
+  const invalid = structuredClone(prevalidated);
+  invalid.scoringAssessment!.progress.evidenceIds = ["fabricated"];
+  await assert.rejects(evaluateOnline(assessment(), async () => ({ grade: invalid }), judge, new AbortController().signal), /nonexistent/);
+});
+
+test("online scored TV disagreement retains independent grades and withholds the consensus score", async () => {
+  const primary = makeJudge(async () => ({ output: grade("complete", ["moderate"]) }));
+  const reviewer = makeJudge(async () => ({ output: grade("complete") }));
+  const result = await evaluateOnline(assessment(), primary, reviewer, new AbortController().signal);
+  assert.equal(result.primary.score?.value, 85);
+  assert.equal(result.reviewer.score?.value, 100);
+  assert.equal(result.score, null);
+  assert.deepEqual(result.disagreements, ["scoring"]);
+  assert.equal(result.reviewRequired, true);
 });

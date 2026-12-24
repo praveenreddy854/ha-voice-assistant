@@ -30,6 +30,7 @@ import {
   TOOLS_NEEDING_EXTERNAL_INPUT,
   getToolActionSummary,
 } from "./tools";
+import type { TargetResolutionState } from "./tools/types";
 import { TvToolName, TvToolArguments, TvAgentStep } from "./types";
 import { getKnownDeviceStates, callHAServiceDirect } from "../../ha";
 import {
@@ -194,6 +195,14 @@ function buildTools(): ToolDefinition[] {
             options?.abortSignal,
             pauseGate
           );
+          // Store authorization-relevant lookup failures on the loop session,
+          // so screenshots/continuations cannot erase an unresolved target.
+          let targetResolution = runContext?.sessionState?.get("tv.targetResolution") as TargetResolutionState | undefined;
+          if (!targetResolution) {
+            targetResolution = { unresolvedDeviceNames: new Set() };
+            runContext?.sessionState?.set("tv.targetResolution", targetResolution);
+          }
+          context.targetResolution = targetResolution;
           const result = await executeTvTool(
             toolName as TvToolName,
             args as unknown as TvToolArguments,
