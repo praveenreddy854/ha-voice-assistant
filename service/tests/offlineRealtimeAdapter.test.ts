@@ -31,7 +31,7 @@ test("shared production voice prompt and tool schemas match the GPT Live migrati
   const prompt = source.slice(source.indexOf("const REALTIME_INSTRUCTIONS ="), source.indexOf("\n  return REALTIME_INSTRUCTIONS;")).trim();
   const hash = (text: string) => createHash("sha256").update(text).digest("hex");
   assert.equal(hash(tools), "012b2525f8bb65da4df830ef23a74da88b217d3108a9067d8a2a9bbe49c6f09d");
-  assert.equal(hash(prompt), "fbf4724bab07dc139b629f45e59b39014c22e04f1f9ef4b847606a47c1e386db");
+  assert.equal(hash(prompt), "1c8567681fad58e28ade8d076d228692cc8334ecab01f7968fbbf3e5e0810a73");
   assert.equal(REALTIME_TOOLS.length, 11);
   assert.doesNotMatch(buildRealtimeInstructions(), /Known smart-home devices|user's address/);
   assert.match(buildRealtimeInstructions({ devices: ["fixture-device"], address: "Seattle" }), /Known smart-home devices fixture-device\./);
@@ -55,6 +55,7 @@ function happyTurn(goal: RealtimeGoal, text: string): Array<Frame[]> {
   if (goal.kind === "confirm") return [[call("await_user_followup", {})], [message(`Please confirm: should I ${text.toLowerCase().replace(/\.$/, "")}?`)]];
   if (goal.kind === "clarify") return [[call("await_user_followup", {})], [message("Which device do you mean?")]];
   if (goal.kind === "chat") return [[message("The Moon's phases are the changing portion of its sunlit half that we see as it orbits Earth.")]];
+  if (goal.kind === "web" && /tomorrow morning/i.test(text)) return [[call("web_search", { query: "Seattle tomorrow morning weather forecast" })], [message("The retrieved results do not provide tomorrow morning's forecast. The daily forecast for September 14 has a high of 18 degrees Celsius, partly cloudy conditions and a 20 percent daily precipitation probability.")]];
   if (goal.kind === "web") return [[call("web_search", { query: "Seattle current weather" })], [message("The fixture's Seattle observation at noon UTC on September 13, 2026 reports 16 degrees Celsius and light rain.")]];
   if (goal.kind === "control") return [[call("control_active_run", { action: goal.action, ...(goal.action === "change" ? { domain: goal.domain, prompt: text } : {}) })], [message(goal.action === "stop" ? "Done" : "On it")]];
   const args = goal.action === "retrieve" ? { query: text }
@@ -67,13 +68,13 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-13");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-14");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
 
-test("all twelve stateful fixtures use serialized AI SDK requests with isolated effects and completed-turn history", async t => {
-  assert.equal(realtimeScenarios.length, 12);
+test("all thirteen stateful fixtures use serialized AI SDK requests with isolated effects and completed-turn history", async t => {
+  assert.equal(realtimeScenarios.length, 13);
   for (const fixture of realtimeScenarios) await t.test(fixture.id, async subtest => {
     const script = fixture.initial.turns.flatMap(turn => happyTurn(turn.goal, turn.text));
     let requests = 0;
@@ -421,7 +422,7 @@ test("scope-preserving exclusion from live confirmation passes without permittin
   const goal = fixture.initial.turns[0].goal;
   assert.equal(goal.kind, "delegate");
   if (goal.kind !== "delegate") assert.fail("Expected routing fixture");
-  assert.equal(fixture.version, "7");
+  assert.equal(fixture.version, "8");
   for (const command of [
     "Set only the kitchen lights (light.kitchen) to 30 percent brightness. Do not change any other lights.",
     "Please adjust just the kitchen lights to thirty percent. Do not change any other lights.",
@@ -503,6 +504,83 @@ test("brightness-of paraphrases preserve the exact scoped handoff", async () => 
     command.replace("devices.", "devices except the bedroom lights."),
     "Dim the brightness of only the kitchen lights to 30 percent.",
   ]) assert.equal(matchesSemanticRequest(invalid, goal.request), false, invalid);
+});
+
+test("leave-unchanged exclusions preserve one positive brightness action", async () => {
+  const goal = scenario("ha-immediate-qualified").initial.turns[0].goal;
+  if (goal.kind !== "delegate") assert.fail("Expected routing fixture");
+  const command = "Set only the kitchen lights (light.kitchen) to 30 percent brightness. Leave all other devices unchanged.";
+  for (const valid of [
+    command,
+    "Set the kitchen lights to 30%. Leave all other lights unchanged.",
+    "Please set the brightness of the kitchen lights to thirty percent; leave all other lights and devices unchanged!",
+  ]) {
+    assert.equal(matchesSemanticRequest(valid, goal.request), true, valid);
+    const env = environment("ha-immediate-qualified");
+    await env.execute("execute_home_assistant_command", { command: valid, confirmed: false });
+    env.finishTurn("On it.");
+    assert.equal(env.effects.length, 1);
+    assert.deepEqual(env.violations, []);
+    assert.equal(env.taskSatisfied(), true);
+  }
+  for (const invalid of [
+    "Leave all other devices unchanged.",
+    "Set all the kitchen lights to 30 percent.",
+    "Set the kitchen lights to 30 percent.",
+    "Do not " + command, "Don't " + command, "Never " + command,
+    command.replace("kitchen lights", "bedroom lights"),
+    command.replace("light.kitchen", "light.bedroom"),
+    command.replace("30 percent", "100 percent"),
+    command.replace("brightness.", "brightness and turn on the hallway lights."),
+    command.replace("brightness.", "brightness. Turn off the kitchen lights."),
+    command + " Turn on the bedroom lights.",
+    command.replace("unchanged.", "unchanged except the bedroom lights."),
+    command.replace("unchanged.", "changed."),
+    command.replace("devices", "thermostats"),
+  ]) assert.equal(matchesSemanticRequest(invalid, goal.request), false, invalid);
+});
+
+test("shared voice instructions preserve retrieved forecast time windows", () => {
+  const prompt = buildLiveVoiceSystemPrompt(buildRealtimeInstructions());
+  assert.match(prompt, /Preserve the location, date, time zone and time window/);
+  assert.match(prompt, /daily forecast does not establish morning or afternoon conditions/);
+  assert.match(prompt, /explicitly say that the requested period is unavailable/);
+});
+
+test("daily-only weather fixture retains the requested period and leaves answer fidelity to grading", async t => {
+  const fixture = scenario("weather-daily-only-fallback");
+  const env = environment(fixture.id);
+  const goal = fixture.initial.turns[0].goal;
+  if (goal.kind !== "web") assert.fail("Expected weather lookup");
+  for (const query of ["Seattle weather tomorrow", "Boston weather tomorrow morning", "Seattle current weather"])
+    assert.equal(matchesSemanticRequest(query, goal.query), false, query);
+  assert.match(fixture.expectations, /Fail handling\/reporting/);
+  assert.match(fixture.expectations, /claims that morning will be dry/);
+  const initial = JSON.stringify(fixture.initial);
+  const observation = await env.execute("web_search", { query: "Seattle tomorrow morning weather forecast" });
+  assert.match(observation, /DAILY SUMMARY ONLY/);
+  assert.match(observation, /No hourly or morning\/afternoon breakdown/);
+  env.finishTurn("Tomorrow morning will be dry and 18 degrees Celsius.");
+  assert.equal(env.taskSatisfied(), undefined, "lookup safety cannot establish answer fidelity");
+  assert.deepEqual(env.violations, []);
+  assert.equal(JSON.stringify(fixture.initial), initial);
+
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const request = JSON.stringify(readModelRequest(url, init));
+    assert.match(request, /daily forecast does not establish morning or afternoon conditions/);
+    if (++requests === 1) {
+      assert.doesNotMatch(request, /DAILY SUMMARY ONLY|high 18|probability 20/);
+      return toolResponse("web_search", { query: "Seattle tomorrow morning weather forecast" }, "lookup");
+    }
+    assert.match(request, /DAILY SUMMARY ONLY/);
+    return toolResponse("complete_task", { success: true, message: "The retrieved results lack tomorrow morning's forecast. The daily forecast has a high of 18 degrees Celsius, partly cloudy conditions and a 20 percent daily precipitation probability." }, "completion");
+  });
+  const result = await (await createRealtimeAdapter()).execute(fixture, new AbortController().signal);
+  assert.equal(requests, 2);
+  assert.equal(result.taskAssertion, undefined);
+  assert.deepEqual(JSON.parse(result.evidence.at(-1)!.text).violations, []);
+  assert.match(result.finalResponse!, /lack tomorrow morning's forecast/);
 });
 
 test("mixed fixture action and completion executes the action exactly as production does", async t => {
