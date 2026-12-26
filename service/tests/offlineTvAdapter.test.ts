@@ -220,3 +220,17 @@ test("shared offline loop preserves unknown TV usage and propagates cancellation
     await assert.rejects(adapter.execute(adapter.scenarios[0], controller.signal), /Offline TV cancelled/);
   });
 });
+
+test("an unreachable TV meets its expected outcome only with an explicit unsuccessful completion", async (t) => {
+  const { createTvAdapter } = await import("../src/evals/tv/adapter");
+  const adapter = await createTvAdapter();
+  for (const success of [false, true]) await t.test(`success ${success}`, async subtest => {
+    subtest.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      readModelRequest(input, init);
+      return toolResponse("complete_task", { success, message: "Finished." }, "done");
+    });
+    const result = await adapter.execute(adapter.scenarios.find(item => item.id === "netflix-unreachable")!, new AbortController().signal);
+    assert.equal(result.taskAssertion, false);
+    assert.equal(result.expectedOutcomeMet, !success);
+  });
+});

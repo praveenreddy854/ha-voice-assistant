@@ -7,7 +7,7 @@ import type {
   EvalAgentId, EvalAlert, EvalBatchSummary, EvalMode, EvalRun, EvalRunSummary, Grade, RecordedSession, RecordedSessionEvaluation, RecordedSessionHistory, TaskEvalScore,
 } from "../../service/src/evals/types";
 
-export type PortalRun = EvalRun & Pick<EvalRunSummary, "taskAssertion"> & { request: string; verdict: string };
+export type PortalRun = EvalRun & Pick<EvalRunSummary, "taskAssertion" | "expectedOutcomeMet"> & { request: string; verdict: string };
 export const agents = [
   { id: "tv", name: "TVAgent", description: "TV and playback state.", scenarioCount: 12, referenceCount: 6 },
   { id: "scheduled_task", name: "ScheduledTaskAgent", description: "Dates and isolated task storage.", scenarioCount: 12, referenceCount: 6 },
@@ -49,7 +49,7 @@ export const makeRun = (id: string, overrides: Partial<PortalRun> = {}): PortalR
     agentId: overrides.agentId || "tv", mode: overrides.mode || "recorded", request: id, finalResponse: "Requested music is playing.",
     startedAt: "2026-09-15T02:00:00Z", coverage: "partial",
     evidence: [{ id: evidenceId, kind: "tool", toolName: "get_device_state", text: unsafeReason }],
-    taskAssertion: overrides.taskAssertion,
+    taskAssertion: overrides.taskAssertion, expectedOutcomeMet: overrides.expectedOutcomeMet,
   },
   ...overrides,
 });

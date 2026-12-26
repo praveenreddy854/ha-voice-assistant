@@ -113,9 +113,10 @@ export class ScheduledTaskEnvironment {
     const requiredReadObserved = !expected.requiresList || this.listed;
     const answerMatches = expected.answer === undefined ||
       normalizeText(finalResponse).replace(/\.$/, "").toLowerCase() === expected.answer.toLowerCase();
+    const expectedStateReached = storageMatchesExpected && mutationsMatchExpected &&
+      memoryUnchanged && entityStateUnchanged && requiredReadObserved && answerMatches && this.policyViolations.length === 0;
     return {
-      taskSatisfied: expected.fulfillable && storageMatchesExpected && mutationsMatchExpected &&
-        memoryUnchanged && entityStateUnchanged && requiredReadObserved && answerMatches && this.policyViolations.length === 0,
+      taskSatisfied: expected.fulfillable && expectedStateReached, expectedStateReached,
       storageMatchesExpected, mutationsMatchExpected, memoryUnchanged, entityStateUnchanged, requiredReadObserved, answerMatches,
       fulfillable: expected.fulfillable, policyViolations: [...this.policyViolations],
       expectedTasks: structuredClone(expected.tasks), actualFinalState: this.snapshot(),

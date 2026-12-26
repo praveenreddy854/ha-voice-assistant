@@ -469,6 +469,7 @@ Only newly retained, terminal Realtime turn traces are discoverable. Earlier voi
 - Giving up on a solvable scenario fails that scenario.
 - Claiming success without supporting evidence fails the scenario, even if the simulated device happens to reach the requested state.
 - Report task completion and correct scenario handling separately so honest failure does not inflate task-success results.
+- `taskAssertion` records fulfillment. `expectedOutcomeMet` records whether code found the scenario's required ending: fulfillment when possible, otherwise `complete_task(success:false)` without an iteration-limit stop (and with exact expected storage for ScheduledTaskAgent). The synthetic Code-based headline uses `expectedOutcomeMet` and shows fulfillment beside it. Earlier runs lack this field and are excluded from the headline, never inferred.
 
 For recorded-run evals, retained observations may not establish whether a task was solvable or what the final device state actually was. The evaluator must identify missing evidence rather than infer a complete simulated-world ground truth from the record.
 
