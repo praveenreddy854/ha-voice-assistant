@@ -78,6 +78,20 @@ function sendAzure(payload: JsonRecord): void {
   azureWs.send(JSON.stringify(payload));
 }
 
+// GPT Live streams near-silent PCM16 between replies and even while muted. In
+// live samples silence peaked near 100 and speech in the thousands.
+const SPEECH_PEAK = 200;
+const LEADING_PACKETS = 3; // About 0.3 seconds, enough for a soft first consonant.
+const ONSET_MS = 750; // Covers those packets plus normal delivery jitter.
+const REPLY_GRACE_MS = 2500; // Longer than a natural pause inside a reply.
+function hasSpeech(base64: string): boolean {
+  const pcm = Buffer.from(base64, "base64");
+  for (let i = 0; i + 1 < pcm.length; i += 2) {
+    if (Math.abs(pcm.readInt16LE(i)) >= SPEECH_PEAK) return true;
+  }
+  return false;
+}
+
 function appendLiveContext(type: string, content: string, delegationId: string | null = null, socket = azureWs): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return;
   const sendChunk = (chunk: string) => socket.send(JSON.stringify({ type, delegation_id: delegationId, content: chunk }));
@@ -659,6 +673,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
   let userTranscriptTimer: NodeJS.Timeout | undefined;
   let latestUsage: unknown;
   let speechActive = false;
+  const leadingAudio: { at: number; packet: JsonRecord }[] = [];
   const announcedDelegations = new Set<string>();
   // Conversation context belongs to the connected browser, which restores its
   // five-minute history after session_ready. Never reuse another client's turns.
@@ -741,8 +756,14 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
     appendLiveContext("session.thinking.append", `The user submitted this request to the application: ${text}. The application is handling it; wait for its result.`, null, ws);
     delegations.submitText(text);
   });
-  const speechActivity = () => {
+  const speechActivity = (startMs = leadingAudio.at(-1)?.packet.startMs) => {
     speechActive = true;
+    // The browser schedules audio by timestamp, so a packet from before a gap
+    // would delay the first word. Replay only the immediate onset.
+    for (const { at, packet } of leadingAudio.splice(0)) {
+      const gap = typeof startMs === "number" && typeof packet.startMs === "number" ? startMs - packet.startMs : 0;
+      if (Date.now() - at <= ONSET_MS && gap >= 0 && gap <= ONSET_MS) sendClient(packet);
+    }
     if (closeTimer) clearTimeout(closeTimer);
     if (speechTimer) clearTimeout(speechTimer);
     // GPT Live has no speech-done event. This is a UI grouping heuristic only.
@@ -753,7 +774,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       sendClient({ type: "response_done", fullText: fullTranscript, followupExpected: pendingFollowUp });
       fullTranscript = "";
       closeIfIdle();
-    }, 1200);
+    }, REPLY_GRACE_MS);
   };
   ws.on("open", () => send({
     type: "session.start",
@@ -773,10 +794,17 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
           azureReady = true;
           onReady();
           break;
-        case "session.output_audio.delta":
-          sendClient({ type: "audio_delta", audio: event.delta, startMs: event.start_ms, endMs: event.end_ms });
-          speechActivity();
+        case "session.output_audio.delta": {
+          const packet = { type: "audio_delta", audio: event.delta, startMs: event.start_ms, endMs: event.end_ms };
+          // Keep pauses inside a reply, but never let silence start or extend one.
+          if (hasSpeech(String(event.delta || ""))) speechActivity(event.start_ms);
+          if (speechActive) sendClient(packet);
+          else {
+            leadingAudio.push({ at: Date.now(), packet });
+            if (leadingAudio.length > LEADING_PACKETS) leadingAudio.shift();
+          }
           break;
+        }
         case "session.output_transcript.delta":
           fullTranscript += event.delta;
           sendClient({ type: "transcript_delta", text: event.delta });

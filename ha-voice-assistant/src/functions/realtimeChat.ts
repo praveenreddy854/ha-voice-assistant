@@ -25,6 +25,7 @@ let micDeadline = 0;
 let cancelMicRetry: (() => void) | undefined;
 let onMicReady: (() => void) | undefined;
 let replyTimer: ReturnType<typeof setTimeout> | undefined;
+let onsetTimer: ReturnType<typeof setTimeout> | undefined;
 let micObservers: Array<() => void> = [];
 
 let activeSessionReady = false;
@@ -120,6 +121,7 @@ let listeningWindowInterval: ReturnType<typeof setInterval> | null = null;
 
 const SAMPLE_RATE = 24000;
 const LISTENING_WINDOW_MS = 30000;
+const REPLY_ONSET_MS = 1000;
 
 interface RealtimeVoiceTurnOptions {
   /** Once the warmup has finished and the first frame has been sent. */
@@ -168,6 +170,8 @@ function resolveCurrentTurn(): void {
   turnLifecycleVersion++;
   completionVersion++;
   clearTimeout(replyTimer);
+  clearTimeout(onsetTimer);
+  onsetTimer = undefined;
   onMicReady = undefined;
   clearListeningWindow();
   stopMicStreaming();
@@ -194,7 +198,7 @@ function releaseOutsideTurnSpeech(): void {
 }
 
 function resolveExpiredTurnWhenFinished(): void {
-  if (currentMode === "voice" && listeningWindowExpired && !assistantResponsePending &&
+  if (currentMode === "voice" && listeningWindowExpired && onsetTimer === undefined && !assistantResponsePending &&
       pendingAssistantWork.size === 0 && activeAgentJobs.size === 0) resolveCurrentTurn();
 }
 
@@ -228,8 +232,12 @@ function startListeningWindow(durationMs: number): void {
     clearListeningWindow();
     stopMicStreaming();
     watchExpiredTurn();
-    // The microphone cap does not end reasoning, streaming, or playback.
-    resolveExpiredTurnWhenFinished();
+    // The microphone cap does not end reasoning, streaming, or playback. A reply
+    // may also have just begun too quietly for the proxy to forward it yet.
+    onsetTimer = setTimeout(() => {
+      onsetTimer = undefined;
+      resolveExpiredTurnWhenFinished();
+    }, REPLY_ONSET_MS);
   }, durationMs);
 }
 
@@ -319,7 +327,15 @@ async function waitForQueuedAudio(): Promise<void> {
   }
 }
 
-async function finishResponse(fullText: string, followupExpected: boolean): Promise<void> {
+// Replies complete in the order they finished, even if a later one has no audio.
+let lastCompletion: Promise<void> = Promise.resolve();
+function finishResponse(fullText: string, followupExpected: boolean): void {
+  lastCompletion = completeResponse(fullText, followupExpected, lastCompletion).catch((error) => {
+    console.error("[RealtimeChat] Failed to complete response:", error);
+  });
+}
+
+async function completeResponse(fullText: string, followupExpected: boolean, previous: Promise<void>): Promise<void> {
   const responseVersion = completionVersion;
   const responsePlaybackVersion = playbackVersion;
   const activityVersion = responseActivityVersion;
@@ -327,8 +343,11 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
   // response_done means generation ended, not playback. Keep capturing speech
   // while queued audio drains, and discard this completion if interrupted.
   await waitForQueuedAudio();
-  if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion ||
-      activityVersion !== responseActivityVersion) return;
+  await previous;
+  if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion) return;
+  // A newer reply owns the playback and turn state, but this one still finished.
+  const superseded = activityVersion !== responseActivityVersion;
+  if (superseded && !fullText.trim()) return;
   if (audioChunksInResponse === 0 && fullText.trim()) {
     console.warn("[RealtimeChat] Response completed without audio deltas");
   }
@@ -338,6 +357,7 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
     syncConversationHistory();
   }
   currentOnDone?.(fullText);
+  if (superseded) return;
   audioChunksInResponse = 0;
   loggedAudioDeltaForResponse = false;
   assistantResponsePending = false;
@@ -371,7 +391,8 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
     return;
   }
 
-  await ensureMicStreamingForFollowUp();
+  // Reacquiring the mic can take seconds; do not hold up the next completion.
+  void ensureMicStreamingForFollowUp();
 }
 
 function floatToPcm16Base64(input: Float32Array, inputSampleRate: number): string {
@@ -438,7 +459,7 @@ function handleMessage(event: MessageEvent): void {
         break;
 
       case "response_done":
-        void finishResponse(msg.fullText || "", msg.followupExpected === true);
+        finishResponse(msg.fullText || "", msg.followupExpected === true);
         break;
 
       case "session_ended":
