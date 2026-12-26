@@ -1,13 +1,8 @@
-import axios from "axios";
+import { httpGet } from "../functions/httpUtils";
 
-export const getSpeechCredentials = async () => {
-  try {
-    const response = await axios.get(
-      "http://localhost:3005/api/get-speech-credentials"
-    );
-    return response.data;
-  } catch (error) {
-    console.error("Error fetching speech credentials:", error);
-    throw error;
-  }
-};
+export async function getSpeechToken(signal?: AbortSignal) {
+  const { data } = await httpGet<{ token: string; region: string }>(
+    "/get-speech-token", { signal, timeout: 10_000 }
+  );
+  return data;
+}

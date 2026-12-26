@@ -1,4 +1,6 @@
 // GPT Live backend proxy client with continuous 24 kHz PCM16 audio playback.
+import { AnnouncementQueue } from "./announcements";
+import { BASE_URL } from "./httpUtils";
 import { messageHistoryManager } from "../utils/sessionManager";
 
 let activeWs: WebSocket | null = null;
@@ -14,9 +16,23 @@ let activeProcessor: ScriptProcessorNode | null = null;
 let activeMicOutput: GainNode | null = null;
 let activeMicStart: Promise<void> | null = null;
 let micLifecycleVersion = 0;
+let micSetupTimer: ReturnType<typeof setTimeout> | undefined;
+let micHealthTimer: ReturnType<typeof setInterval> | undefined;
+let micRetries = 0;
+// Whether the backend currently expects microphone input for this session.
+let backendInputOpen = false;
+let micDeadline = 0;
+let cancelMicRetry: (() => void) | undefined;
+let onMicReady: (() => void) | undefined;
+let replyTimer: ReturnType<typeof setTimeout> | undefined;
+let micObservers: Array<() => void> = [];
+
 let activeSessionReady = false;
 let activeConnectTimer: ReturnType<typeof setTimeout> | null = null;
 let turnLifecycleVersion = 0;
+// Invalidates a finished response still draining when its turn is interrupted.
+// A turn that inherits an async reply keeps this version so the reply completes.
+let completionVersion = 0;
 let pendingConnectResolvers: Array<(ws: WebSocket) => void> = [];
 let pendingConnectRejectors: Array<(error: Error) => void> = [];
 
@@ -106,6 +122,8 @@ const SAMPLE_RATE = 24000;
 const LISTENING_WINDOW_MS = 30000;
 
 interface RealtimeVoiceTurnOptions {
+  /** Once the warmup has finished and the first frame has been sent. */
+  onMicReady?: () => void;
   onListeningWindowChange?: (remainingSeconds: number | null) => void;
   /** A command captured together with the browser wake phrase. */
   initialText?: string;
@@ -148,9 +166,13 @@ function resolveCurrentTurn(): void {
     voiceTurnResolved = true;
   }
   turnLifecycleVersion++;
+  completionVersion++;
+  clearTimeout(replyTimer);
+  onMicReady = undefined;
   clearListeningWindow();
   stopMicStreaming();
   currentMode = null;
+  if (!assistantSpeakingOutsideTurn) announcements.setBusy(false);
   currentResolve?.();
   currentResolve = null;
 }
@@ -159,11 +181,16 @@ function failCurrentTurn(message: string): void {
   stopAndResetAudioPlayback();
   currentOnError?.(message);
   resolveCurrentTurn();
-  if (assistantSpeakingOutsideTurn) {
-    assistantSpeakingOutsideTurn = false;
-    assistantSpeakingOutsideTurnFollowup = false;
-    globalOnAsyncAssistantSpeechEnd?.({ followupExpected: false });
-  }
+  releaseOutsideTurnSpeech();
+}
+
+// The session ended before an async reply could report completion.
+function releaseOutsideTurnSpeech(): void {
+  if (!assistantSpeakingOutsideTurn) return;
+  assistantSpeakingOutsideTurn = false;
+  assistantSpeakingOutsideTurnFollowup = false;
+  announcements.setBusy(false);
+  globalOnAsyncAssistantSpeechEnd?.({ followupExpected: false });
 }
 
 function resolveExpiredTurnWhenFinished(): void {
@@ -171,14 +198,27 @@ function resolveExpiredTurnWhenFinished(): void {
       pendingAssistantWork.size === 0 && activeAgentJobs.size === 0) resolveCurrentTurn();
 }
 
+// A half-open connection or missing final event must not permanently disable
+// wake detection. Allow queued audio to drain and refresh on actual progress.
+function watchExpiredTurn(): void {
+  clearTimeout(replyTimer);
+  if (currentMode !== "voice" || !listeningWindowExpired) return;
+  const tailMs = Math.max(0, nextPlayTime - (activeAudioCtx?.currentTime ?? 0)) * 1000;
+  replyTimer = setTimeout(() => {
+    resetRealtimeSocket();
+    failCurrentTurn("Voice response timed out. Please try again.");
+  }, tailMs + 90_000);
+}
+
 function startListeningWindow(durationMs: number): void {
   clearListeningWindow();
 
+  micDeadline = Date.now() + durationMs;
   let remainingSeconds = Math.ceil(durationMs / 1000);
   currentOnListeningWindowChange?.(remainingSeconds);
 
   listeningWindowInterval = setInterval(() => {
-    remainingSeconds = Math.max(0, remainingSeconds - 1);
+    remainingSeconds = Math.max(0, Math.ceil((micDeadline - Date.now()) / 1000));
     currentOnListeningWindowChange?.(remainingSeconds);
   }, 1000);
 
@@ -187,6 +227,7 @@ function startListeningWindow(durationMs: number): void {
     listeningWindowExpired = true;
     clearListeningWindow();
     stopMicStreaming();
+    watchExpiredTurn();
     // The microphone cap does not end reasoning, streaming, or playback.
     resolveExpiredTurnWhenFinished();
   }, durationMs);
@@ -208,7 +249,7 @@ function pcm16Base64ToFloat32(base64: string): Float32Array {
 }
 
 function playPcm16Chunk(samples: Float32Array, startMs?: number, endMs?: number): void {
-  if (!activeAudioCtx) return;
+  const output = getOutput();
 
   // Keep the mic open during playback so the user can barge in with the wake
   // phrase. Browser echo cancellation suppresses the assistant's own audio.
@@ -218,25 +259,21 @@ function playPcm16Chunk(samples: Float32Array, startMs?: number, endMs?: number)
     console.log("[RealtimeChat] Realtime audio playback started");
     loggedAudioDeltaForResponse = true;
   }
-  if (activeAudioCtx.state === "suspended") {
-    activeAudioCtx.resume().catch((error) => {
-      console.error("[RealtimeChat] Failed to resume audio output:", error);
-    });
-  }
+  if (output.state !== "running") prepareRealtimeAudioOutput();
 
-  const buffer = activeAudioCtx.createBuffer(1, samples.length, SAMPLE_RATE);
+  const buffer = output.createBuffer(1, samples.length, SAMPLE_RATE);
   buffer.getChannelData(0).set(samples);
 
-  const source = activeAudioCtx.createBufferSource();
+  const source = output.createBufferSource();
   source.buffer = buffer;
-  source.connect(activeAudioCtx.destination);
+  source.connect(output.destination);
   playbackSources.add(source);
   source.onended = () => {
     playbackSources.delete(source);
     source.disconnect();
   };
 
-  const now = activeAudioCtx.currentTime;
+  const now = output.currentTime;
   if (nextPlayTime < now) {
     nextPlayTime = now + 0.05; // small lead to avoid underrun
   }
@@ -251,13 +288,8 @@ function playPcm16Chunk(samples: Float32Array, startMs?: number, endMs?: number)
 async function waitForQueuedAudio(): Promise<void> {
   if (!activeAudioCtx || audioChunksInResponse === 0) return;
 
-  if (activeAudioCtx.state === "suspended") {
-    try {
-      await activeAudioCtx.resume();
-    } catch (error) {
-      console.error("[RealtimeChat] Failed to resume queued audio:", error);
-    }
-  }
+  if (activeAudioCtx.state !== "running") prepareRealtimeAudioOutput();
+  const queued = [...playbackSources];
 
   const remainingMs = Math.max(
     0,
@@ -274,17 +306,28 @@ async function waitForQueuedAudio(): Promise<void> {
       playbackWaits.add(finish);
     });
   }
+  // The audio clock pauses during device interruptions. A wall-clock timer
+  // alone could let stale speech play over the next announcement on resume.
+  for (const source of queued) {
+    if (!playbackSources.delete(source)) continue;
+    source.onended = null;
+    source.disconnect();
+  }
+  if (!playbackSources.size) {
+    nextPlayTime = 0;
+    audioTimelineOrigin = null;
+  }
 }
 
 async function finishResponse(fullText: string, followupExpected: boolean): Promise<void> {
-  const lifecycleVersion = turnLifecycleVersion;
+  const responseVersion = completionVersion;
   const responsePlaybackVersion = playbackVersion;
   const activityVersion = responseActivityVersion;
 
   // response_done means generation ended, not playback. Keep capturing speech
   // while queued audio drains, and discard this completion if interrupted.
   await waitForQueuedAudio();
-  if (lifecycleVersion !== turnLifecycleVersion || responsePlaybackVersion !== playbackVersion ||
+  if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion ||
       activityVersion !== responseActivityVersion) return;
   if (audioChunksInResponse === 0 && fullText.trim()) {
     console.warn("[RealtimeChat] Response completed without audio deltas");
@@ -300,6 +343,7 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
   assistantResponsePending = false;
 
   if (currentMode !== "voice" || voiceTurnResolved) {
+    announcements.setBusy(false);
     if (currentMode === "text") {
       currentMode = null;
       currentResolve?.();
@@ -369,6 +413,7 @@ function handleMessage(event: MessageEvent): void {
           assistantResponsePending = true;
           responseActivityVersion++;
           const samples = pcm16Base64ToFloat32(msg.audio);
+          if (!audioChunksInResponse) announcements.setBusy(true);
           playPcm16Chunk(samples, msg.startMs, msg.endMs);
         }
         break;
@@ -384,7 +429,9 @@ function handleMessage(event: MessageEvent): void {
       case "assistant_interrupted":
         console.log("[RealtimeChat] User interrupted assistant — stopping playback");
         stopAndResetAudioPlayback();
-        void ensureAudioContext(false);
+        assistantResponsePending = false;
+        resolveExpiredTurnWhenFinished();
+        prepareRealtimeAudioOutput();
         if (currentMode === "voice" && !voiceTurnResolved) {
           void ensureMicStreamingForFollowUp();
         }
@@ -396,10 +443,16 @@ function handleMessage(event: MessageEvent): void {
 
       case "session_ended":
         resetRealtimeSocket();
+        rejectPendingConnections(new Error("Voice session ended during setup"));
         {
+          listeningWindowExpired = true;
+          clearListeningWindow();
+          stopMicStreaming();
           const lifecycle = turnLifecycleVersion;
           void waitForQueuedAudio().then(() => {
-            if (lifecycle === turnLifecycleVersion) resolveCurrentTurn();
+            if (lifecycle !== turnLifecycleVersion) return;
+            resolveCurrentTurn();
+            releaseOutsideTurnSpeech();
           });
         }
         break;
@@ -424,7 +477,11 @@ function handleMessage(event: MessageEvent): void {
       case "speech_started":
         // Generation can be finished while several seconds of audio remain
         // queued locally. VAD must stop that tail too.
-        if (playbackSources.size > 0) stopAndResetAudioPlayback();
+        if (playbackSources.size > 0) {
+          stopAndResetAudioPlayback();
+          assistantResponsePending = false;
+          resolveExpiredTurnWhenFinished();
+        }
         break;
       case "speech_stopped":
         // VAD fires on ambient noise too; do not touch the listening-window
@@ -469,7 +526,6 @@ function handleMessage(event: MessageEvent): void {
           msg.jobId ?? null
         );
         if (currentMode === "voice" && !voiceTurnResolved) {
-          startListeningWindow(LISTENING_WINDOW_MS);
           void ensureMicStreamingForFollowUp();
         }
         globalOnAgentRunPaused?.({
@@ -497,33 +553,36 @@ function handleMessage(event: MessageEvent): void {
         failCurrentTurn(msg.message || "Realtime API error");
         break;
     }
+    if (listeningWindowExpired && ["audio_delta", "transcript_delta", "assistant_work_finished", "async_job_finished"].includes(msg.type)) {
+      watchExpiredTurn();
+    }
   } catch (err) {
     console.error("[RealtimeChat] Error parsing message:", err);
   }
 }
 
-async function ensureAudioContext(resetPlaybackQueue = true): Promise<void> {
+export function getOutput(): AudioContext {
   if (!activeAudioCtx || activeAudioCtx.state === "closed") {
     activeAudioCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: SAMPLE_RATE });
   }
+  return activeAudioCtx;
+}
 
-  if (activeAudioCtx.state === "suspended") {
+export const announcements = new AnnouncementQueue(getOutput);
+
+async function ensureAudioContext(): Promise<void> {
+  const output = getOutput();
+  if (output.state !== "running") {
     try {
-      await activeAudioCtx.resume();
+      await output.resume();
     } catch (error) {
       console.error("[RealtimeChat] Failed to resume audio output:", error);
     }
   }
-
-  if (resetPlaybackQueue) {
-    nextPlayTime = 0;
-    audioChunksInResponse = 0;
-    loggedAudioDeltaForResponse = false;
-  }
 }
 
 export function prepareRealtimeAudioOutput(): void {
-  ensureAudioContext(false).catch((error) => {
+  ensureAudioContext().catch((error) => {
     console.error("[RealtimeChat] Failed to prepare audio output:", error);
   });
 }
@@ -560,40 +619,54 @@ function sendUserText(ws: WebSocket, text: string): void {
 }
 
 async function startMicStreaming(): Promise<void> {
-  if (isWsOpen()) sendJson({ type: "input_start" });
   if (activeMicStart) return activeMicStart;
 
-  stopMicStreaming();
+  // The backend closes a muted idle session after five seconds, sooner than
+  // the setup limit. Open its input before acquiring a microphone, and keep it
+  // open while replacing one.
+  stopMicStreaming(true);
+  if (!backendInputOpen && isWsOpen()) {
+    sendJson({ type: "input_start" });
+    backendInputOpen = true;
+  }
   const lifecycleVersion = micLifecycleVersion;
+  micSetupTimer = setTimeout(() => {
+    if (lifecycleVersion !== micLifecycleVersion) return;
+    captureFailed("Microphone setup timed out. Check browser permissions and try again.");
+  }, 10_000);
 
   const startPromise = (async (): Promise<void> => {
     let stream: MediaStream | null = null;
     let micContext: AudioContext | null = null;
 
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+      const acquire = () => navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      try {
+        stream = await acquire();
+      } catch (error) {
+        // Native recognition can still hold the device briefly after abort.
+        // Only retry transient contention, never a permission denial.
+        if (lifecycleVersion !== micLifecycleVersion) return;
+        if (!(error instanceof DOMException) || !["NotReadableError", "AbortError"].includes(error.name)) throw error;
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, 350);
+          cancelMicRetry = () => { clearTimeout(timer); resolve(); };
+        });
+        if (lifecycleVersion !== micLifecycleVersion) return;
+        cancelMicRetry = undefined;
+        stream = await acquire();
+      }
 
-      if (lifecycleVersion !== micLifecycleVersion) return;
+      if (lifecycleVersion !== micLifecycleVersion || (micDeadline && Date.now() >= micDeadline)) return;
 
       micContext = new (
         window.AudioContext || (window as any).webkitAudioContext
       )();
-      if (micContext.state === "suspended") {
-        await micContext.resume().catch((error) => {
-          console.error(
-            "[RealtimeChat] Failed to resume microphone context:",
-            error
-          );
-        });
-      }
-
-      if (lifecycleVersion !== micLifecycleVersion) return;
+      // A suspended context can leave resume() pending indefinitely. Install
+      // the graph immediately so Stop and the health check can release it.
+      if (micContext.state !== "running") resumeMic(micContext);
 
       const source = micContext.createMediaStreamSource(stream);
       const processor = micContext.createScriptProcessor(4096, 1, 1);
@@ -602,9 +675,15 @@ async function startMicStreaming(): Promise<void> {
       // Drop the first 300ms of captured audio so wake-word residue and the
       // mic's initial pop don't seed Azure's input buffer.
       const micOpenedAt = Date.now();
+      let lastFrameAt = micOpenedAt;
       const WARMUP_MS = 300;
 
+      const track = stream.getAudioTracks()[0];
+      if (!track || track.readyState !== "live") throw new Error("Microphone is unavailable.");
       processor.onaudioprocess = (event) => {
+        if (track.muted || track.readyState !== "live" || activeMicCtx?.state !== "running") return;
+        // Background tabs may delay the deadline timer.
+        if (!micDeadline || Date.now() >= micDeadline) return;
         if (Date.now() - micOpenedAt < WARMUP_MS) return;
         if (!isWsOpen() || lifecycleVersion !== micLifecycleVersion) return;
         const input = event.inputBuffer.getChannelData(0);
@@ -612,6 +691,10 @@ async function startMicStreaming(): Promise<void> {
           type: "input_audio",
           audio: floatToPcm16Base64(input, inputSampleRate),
         });
+        lastFrameAt = Date.now();
+        const ready = onMicReady;
+        onMicReady = undefined;
+        ready?.();
       };
 
       const micOutput = micContext.createGain();
@@ -620,10 +703,30 @@ async function startMicStreaming(): Promise<void> {
       processor.connect(micOutput);
       micOutput.connect(micContext.destination);
 
+      clearTimeout(micSetupTimer);
       activeMicStream = stream;
       activeMicCtx = micContext;
       activeProcessor = processor;
       activeMicOutput = micOutput;
+      const observe = (target: EventTarget, name: string, callback: () => void) => {
+        target.addEventListener?.(name, callback);
+        micObservers.push(() => target.removeEventListener?.(name, callback));
+      };
+      const context = micContext;
+      const recover = () => {
+        if (lifecycleVersion !== micLifecycleVersion || listeningWindowExpired) return;
+        void recoverCapture();
+      };
+      observe(track, "ended", recover);
+      observe(context, "statechange", () => {
+        if (context.state === "closed") recover();
+        else if (context.state !== "running") resumeMic(context);
+      });
+      // A live track can silently stop delivering frames. A short mute is
+      // normal during device changes. Give it time to recover on its own.
+      micHealthTimer = setInterval(() => {
+        if (Date.now() - lastFrameAt >= 5000) recover();
+      }, 1000);
       stream = null;
       micContext = null;
     } finally {
@@ -637,35 +740,61 @@ async function startMicStreaming(): Promise<void> {
     await startPromise;
   } finally {
     if (activeMicStart === startPromise) {
+      clearTimeout(micSetupTimer);
       activeMicStart = null;
     }
   }
 }
 
-async function ensureMicStreamingForFollowUp(): Promise<void> {
-  if (listeningWindowExpired) return;
-  const lifecycleVersion = turnLifecycleVersion;
-  const micIsActive =
-    activeMicStream?.active === true &&
-    activeMicStream.getAudioTracks().some((track) => track.readyState === "live") &&
-    activeProcessor !== null &&
-    activeMicCtx?.state !== "closed";
+function resumeMic(context: AudioContext): void {
+  void context.resume().catch((error) => {
+    if (activeMicCtx !== context) return;
+    console.warn("Microphone resume failed", error instanceof Error ? error.name : "unknown");
+  });
+}
+
+async function recoverCapture(): Promise<void> {
+  if (activeMicStart || currentMode !== "voice" || listeningWindowExpired || !activeSessionReady || Date.now() >= micDeadline) return;
+  const version = turnLifecycleVersion;
   try {
-    if (micIsActive && activeMicCtx) {
-      if (activeMicCtx.state !== "running") await activeMicCtx.resume();
-    } else {
-      await startMicStreaming();
-    }
+    if (++micRetries > 2) throw new Error("Microphone stopped sending audio. Please check the input device.");
+    await startMicStreaming();
   } catch (error) {
-    if (lifecycleVersion !== turnLifecycleVersion) return;
-    const message = errorMessage(error, "Unable to reopen the microphone");
-    currentOnError?.(message);
-    resolveCurrentTurn();
+    if (version !== turnLifecycleVersion || listeningWindowExpired) return;
+    captureFailed(errorMessage(error, "Unable to reopen the microphone"));
   }
 }
 
-function stopMicStreaming(): void {
-  if (activeProcessor && isWsOpen()) sendJson({ type: "input_end" });
+// Capture failure should not truncate a reply that is already on its way.
+function captureFailed(message: string): void {
+  currentOnError?.(message);
+  listeningWindowExpired = true;
+  clearListeningWindow();
+  stopMicStreaming();
+  watchExpiredTurn();
+  resolveExpiredTurnWhenFinished();
+}
+
+async function ensureMicStreamingForFollowUp(): Promise<void> {
+  if (listeningWindowExpired || activeMicStart || !activeSessionReady) return;
+  if (activeMicStream?.active && activeMicCtx && activeMicCtx.state !== "closed" &&
+      activeMicStream.getAudioTracks().some(track => track.readyState === "live")) {
+    if (activeMicCtx.state !== "running") resumeMic(activeMicCtx);
+  } else if (listeningWindowTimer) {
+    await recoverCapture();
+  }
+}
+
+function stopMicStreaming(keepBackendInput = false): void {
+  clearTimeout(micSetupTimer);
+  clearInterval(micHealthTimer);
+  cancelMicRetry?.();
+  cancelMicRetry = undefined;
+  for (const dispose of micObservers.splice(0)) dispose();
+  if (backendInputOpen && !keepBackendInput) {
+    sendJson({ type: "input_end" });
+    backendInputOpen = false;
+  }
   micLifecycleVersion++;
   activeMicStart = null;
   if (activeProcessor) {
@@ -691,7 +820,10 @@ export function stopRealtimeChat(options: { closeAudioOutput?: boolean } = {}): 
   resolveCurrentTurn();
   // Expiring the command-mic window may leave a long answer queued. Let that
   // audio finish; the explicit Stop button must silence it immediately.
-  if (options.closeAudioOutput) stopAndResetAudioPlayback();
+  if (options.closeAudioOutput) {
+    announcements.clear();
+    stopAndResetAudioPlayback();
+  }
   resetRealtimeSocket();
   rejectPendingConnections(new Error("Realtime chat stopped"));
   currentMode = null;
@@ -704,8 +836,6 @@ export function stopRealtimeChat(options: { closeAudioOutput?: boolean } = {}): 
   currentResolve = null;
   assistantSpeakingOutsideTurn = false;
   assistantSpeakingOutsideTurnFollowup = false;
-  pendingAssistantWork.clear();
-  activeAgentJobs.clear();
   assistantResponsePending = false;
 }
 
@@ -713,6 +843,9 @@ function resetRealtimeSocket(): void {
   if (activeConnectTimer) clearTimeout(activeConnectTimer);
   activeConnectTimer = null;
   activeSessionReady = false;
+  backendInputOpen = false;
+  activeAgentJobs.clear();
+  pendingAssistantWork.clear();
   if (!activeWs) return;
 
   activeWs.onclose = null;
@@ -738,8 +871,9 @@ function connectRealtime(): Promise<WebSocket> {
   }
 
   return new Promise<WebSocket>((resolve, reject) => {
-    const wsUrl = `ws://localhost:3005/api/realtime-chat`;
-    const ws = new WebSocket(wsUrl);
+    const wsUrl = new URL(`${BASE_URL}/realtime-chat`, window.location.href);
+    wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(wsUrl.href);
     activeWs = ws;
     activeSessionReady = false;
     pendingConnectResolvers.push(resolve);
@@ -784,10 +918,14 @@ export async function startRealtimeVoiceTurn(
   onAsyncJobFinished?: () => void,
   options: RealtimeVoiceTurnOptions = {}
 ): Promise<void> {
-  resolveCurrentTurn();
   // A new wake phrase also interrupts audio left after the previous mic window.
-  // Async speech is already arriving for this turn, so preserve its queue.
-  if (!assistantSpeakingOutsideTurn) stopAndResetAudioPlayback();
+  // Async speech is already arriving for this turn, so preserve its queue and
+  // its completion, which may already be waiting for playback to drain.
+  const inheritingReply = assistantSpeakingOutsideTurn;
+  const inheritedCompletion = completionVersion;
+  resolveCurrentTurn();
+  if (inheritingReply) completionVersion = inheritedCompletion;
+  else stopAndResetAudioPlayback();
   const lifecycleVersion = ++turnLifecycleVersion;
   currentOnTranscriptDelta = onTranscriptDelta;
   currentOnDone = onDone;
@@ -796,10 +934,16 @@ export async function startRealtimeVoiceTurn(
   currentOnAsyncJobStarted = onAsyncJobStarted;
   currentOnAsyncJobFinished = onAsyncJobFinished;
   currentOnListeningWindowChange = options.onListeningWindowChange;
+  announcements.setBusy(true);
+  assistantSpeakingOutsideTurn = false;
+  assistantSpeakingOutsideTurnFollowup = false;
+  micRetries = 0;
+  micDeadline = 0;
+  onMicReady = options.onMicReady;
   currentMode = "voice";
   voiceTurnResolved = false;
   listeningWindowExpired = false;
-  assistantResponsePending = false;
+  assistantResponsePending = inheritingReply;
   clearListeningWindow();
 
   return new Promise<void>((resolve) => {
@@ -814,16 +958,21 @@ export async function startRealtimeVoiceTurn(
 
     (async () => {
       try {
-        await ensureAudioContext(!assistantSpeakingOutsideTurn);
+        // Do not block capture on an autoplay-suspended output device.
+        prepareRealtimeAudioOutput();
+        await Promise.resolve();
         if (lifecycleVersion !== turnLifecycleVersion) return;
         const ws = await connectRealtime();
         if (lifecycleVersion !== turnLifecycleVersion) return;
-        // Bare wake-word opens the mic for a real conversation — force the
-        // first response to keep the mic open so the user can actually speak,
-        // even if the model forgets to call await_user_followup.
-        ws.send(JSON.stringify({ type: "force_followup" }));
-        await startMicStreaming();
-        if (lifecycleVersion !== turnLifecycleVersion) return;
+        try {
+          await startMicStreaming();
+        } catch (error) {
+          // A setup timeout has already reported this failure.
+          if (lifecycleVersion !== turnLifecycleVersion || listeningWindowExpired) return;
+          captureFailed(errorMessage(error, "Unable to open the microphone"));
+          return;
+        }
+        if (lifecycleVersion !== turnLifecycleVersion || listeningWindowExpired) return;
         startListeningWindow(LISTENING_WINDOW_MS);
         if (options.initialText?.trim()) {
           sendUserText(ws, options.initialText.trim());
@@ -848,12 +997,15 @@ export function startRealtimeChat(
   currentOnDone = onDone;
   currentOnError = onError;
 
+  announcements.setBusy(true);
+  stopAndResetAudioPlayback();
   currentMode = "text";
   voiceTurnResolved = true;
   clearListeningWindow();
 
   const sendText = async (): Promise<void> => {
-    await ensureAudioContext();
+    prepareRealtimeAudioOutput();
+    await Promise.resolve();
     if (lifecycleVersion !== turnLifecycleVersion) return;
     const ws = await connectRealtime();
     if (lifecycleVersion !== turnLifecycleVersion) return;
@@ -872,9 +1024,7 @@ export function startRealtimeChat(
         } catch (retryError) {
           if (lifecycleVersion !== turnLifecycleVersion) return;
           currentOnError?.(errorMessage(retryError, "Realtime connection error"));
-          currentMode = null;
-          currentResolve?.();
-          currentResolve = null;
+          resolveCurrentTurn();
         }
       });
   });
