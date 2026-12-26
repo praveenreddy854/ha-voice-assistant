@@ -131,6 +131,7 @@ dialog::backdrop{background:#060c16bd}
 .close{float:right}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .session-filters{align-items:end}
+.date-filters{margin-bottom:24px}
 .session-filters label{display:flex;flex-direction:column;gap:5px}
 .session-filters input[type=search]{min-width:240px}
 .session-request{min-width:180px;max-width:300px;overflow-wrap:anywhere}
@@ -211,7 +212,13 @@ ${Object.values(evalAgents).map(agent => `<button type="button" id="agent-tab-${
 </div>
 <div id="agent-panel" role="tabpanel" aria-labelledby="agent-tab-overview" tabindex="0" aria-busy="true">
 <div class="view-heading"><div><p id="scope-label" class="eyebrow">Recorded / LLM-based</p><h2 id="dashboard-title">Agent overview</h2><p id="dashboard-description" class="muted">Loading agent performance...</p></div><a class="guide-link" href="#scoring-guide">How scoring works</a></div>
-<div id="overview"><div class="section-heading"><h2>Agent performance</h2><span class="muted">All retained attempts · Choose an agent to explore</span></div><div id="agent-cards" class="agent-grid"></div></div>
+<div class="toolbar session-filters date-filters" role="group" aria-label="Filter results by run date">
+<label>Run from (New York) <input id="results-from" type="date"></label>
+<label>Run through (New York) <input id="results-to" type="date"></label>
+<button id="results-clear" class="secondary" disabled>Clear dates</button>
+<span id="results-filter-note" class="muted" role="status"></span>
+</div>
+<div id="overview"><div class="section-heading"><h2>Agent performance</h2><span class="muted"><span id="overview-range">All retained attempts</span> · Choose an agent to explore</span></div><div id="agent-cards" class="agent-grid"></div></div>
 <h2 id="totals-heading">Source totals · All agents</h2>
 <div id="cards" class="cards" aria-label="Performance metrics"></div>
 <p id="sample-note" class="muted"></p>

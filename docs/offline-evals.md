@@ -98,6 +98,7 @@ Implemented in the backend-served eval dashboard and telemetry viewer. Session d
 - Start the registered simulated suites daily from 3:00 a.m. in `America/New_York`, sequentially.
 - Run the eval workload on the same machine as the backend.
 - Use `America/New_York` for dashboard day boundaries and the previous-seven-complete-days comparison window.
+- The dashboard's inclusive date filter uses the assessed run's date, not its grading date. It scopes metrics, agent cards, evaluation history and batches (any batch with a run in range), and persists in the URL as `from` / `to`. Alerts, judge validation, schedules and cross-source comparison are not date-filtered.
 - Use the named timezone so the schedule follows local daylight-saving changes.
 
 The backend supervisor launches a separate worker process for eval execution. It checks both schedules and, from 3:00 a.m., runs each registered agent's simulated suite sequentially, starting the next available agent on a subsequent scheduler tick. It persists jobs and batches and prevents duplicate scheduled attempts for the same agent, mode and local day. A recorded batch or failed TV startup does not suppress the other simulated suites. There is still only one active worker and no persistent queue of additional jobs.

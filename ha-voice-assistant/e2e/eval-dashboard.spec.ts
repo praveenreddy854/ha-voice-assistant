@@ -285,3 +285,38 @@ test("legacy session links retain the TV default without changing the overview l
   await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
   expect(fixture.errors).toEqual([]);
 });
+
+test("date filters scope results by New York run date and persist in the URL", async ({ page }) => {
+  const fixture = await openPortal(page, { runs: [
+    // 02:00 UTC on Sep 15 is still Sep 14 in New York; all were graded on Sep 15.
+    makeRun("late-evening", { assessedAt: "2026-09-15T02:00:00Z" }),
+    makeRun("next-morning", { assessedAt: "2026-09-15T14:00:00Z", grade: grade(scored(0), { task: judgment("fail") }) }),
+    makeRun("older", { assessedAt: "2026-09-10T14:00:00Z" }),
+  ], batches: [
+    { id: "batch-older", mode: "recorded", agentId: "tv", attempt: "on_demand", startedAt: "2026-09-15T04:00:00Z", status: "completed", runIds: ["older"], missingRunSummaries: 0 },
+  ] });
+  const from = page.getByLabel("Run from (New York)"), to = page.getByLabel("Run through (New York)");
+  await from.fill("2026-09-14");
+  await expect(card(page, "tv")).toContainText("1 passed / 2 known");
+  await to.fill("2026-09-14");
+  await expect(card(page, "tv")).toContainText("1 passed / 1 known");
+  await expect(page.locator("#sample-note")).toContainText("Runs from 2026-09-14 through 2026-09-14");
+
+  await page.getByRole("tab", { name: "TVAgent", exact: true }).click();
+  await expect(page.locator("#runs tr")).toHaveCount(1);
+  await expect(page.locator('[data-run-id="late-evening"]')).toBeVisible();
+  await expect(page.locator("#batches")).toHaveText("No recorded batches for this agent in this date range.");
+  await page.reload();
+  await expect(from).toHaveValue("2026-09-14");
+  await expect(page.locator("#runs tr")).toHaveCount(1);
+
+  await from.fill("2026-09-20");
+  await expect(page.locator("#results-filter-note")).toHaveText("Start date must be on or before end date.");
+  await expect(page.locator("#runs")).toContainText("in this date range");
+  await page.getByRole("button", { name: "Clear dates" }).click();
+  await expect(page.locator("#runs tr")).toHaveCount(3);
+  await expect(page.locator("#batches")).not.toContainText("No recorded batches");
+  expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+  expect(new URL(page.url()).searchParams.has("to")).toBe(false);
+  expect(fixture.errors).toEqual([]);
+});

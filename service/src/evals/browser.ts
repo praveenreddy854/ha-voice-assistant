@@ -191,12 +191,22 @@
         + metric("Unscored TV runs", unscoredCount(runs), "Required evidence missing. Not a zero or eval error.")
         + metric("Eval errors", errors, "No completed score for these attempts.");
     }
-    element("sample-note").textContent = `${runs.length} retained ${modeLabel().toLowerCase()} attempts · ${runs.length - errors} completed · ${errors} eval errors. All retained dates; re-evaluations${mode === "simulated" ? ", scheduled, on-demand and confirmation attempts" : ""} count individually. These are not just today's results.`;
+    element("sample-note").textContent = `${runs.length} retained ${modeLabel().toLowerCase()} attempts · ${runs.length - errors} completed · ${errors} eval errors. ${rangeLabel()}; re-evaluations${mode === "simulated" ? ", scheduled, on-demand and confirmation attempts" : ""} count individually.${dateFiltered() ? "" : " These are not just today's results."}`;
+  }
+  const resultsFrom = element<HTMLInputElement>("results-from"), resultsTo = element<HTMLInputElement>("results-to");
+  const dateFiltered = () => Boolean(resultsFrom.value || resultsTo.value);
+  const rangeLabel = () => !dateFiltered() ? "All retained dates"
+    : resultsFrom.value && resultsTo.value ? `Runs from ${resultsFrom.value} through ${resultsTo.value}`
+      : resultsFrom.value ? `Runs from ${resultsFrom.value} onward` : `Runs through ${resultsTo.value}`;
+  function inDateRange(run: Run) {
+    if (!dateFiltered()) return true;
+    const day = nyDay(run.assessedAt);
+    return Boolean(day) && (!resultsFrom.value || day >= resultsFrom.value) && (!resultsTo.value || day <= resultsTo.value);
   }
   function renderAgentCards() {
     if (!snapshot) return;
     const html = snapshot.agents.map(agent => {
-      const runs = snapshot!.runs.filter(run => run.agentId === agent.id && run.mode === mode);
+      const runs = snapshot!.runs.filter(run => run.agentId === agent.id && run.mode === mode && inDateRange(run));
       const errors = evalErrors(runs), primary = rate(runs, evaluator === "code" ? "assertion" : mode === "recorded" ? "task" : "handling");
       const kinds: JudgmentKind[] = mode === "recorded" ? ["task", "handling", "reporting"] : ["handling", "reporting", "recovery"];
       const failed = evaluator === "code" ? primary.failed > 0 : kinds.some(kind => rate(runs, kind).failed > 0);
@@ -286,7 +296,7 @@
           "Whole request / final simulator state", run.status === "grading_error" ? "Grading failed; any saved code result is retained" : run.status === "completed" ? "Completed separately" : "Did not finish", elapsed];
       }
       return `<tr data-run-id="${esc(run.id)}"><td>${esc(date(run.assessedAt))}<br><small>Graded ${esc(date(run.gradedAt))}</small></td><td>${esc(run.request || run.scenarioId || run.id)}<br><small>${esc(run.assessedModel || "Model unknown")}</small></td><td>${esc(run.attempt.replace(/_/g, " "))}</td>${cells.map(cell => `<td>${cell}</td>`).join("")}<td>${status}</td><td>${provenance(run)}</td>${!code ? `<td>${elapsed}</td>` : ""}${showMetrics ? metricCells(run) : ""}<td><button data-focus-key="${esc(run.id)}" data-run="${esc(run.id)}">Inspect</button></td></tr>`;
-    }).join("") || `<tr><td colspan="${headings.length}" class="empty-state"><strong>No ${modeLabel().toLowerCase()} evaluations for this agent yet.</strong>${mode === "recorded" ? "Select completed sessions above to evaluate retained evidence." : "Run a synthetic suite above to evaluate controlled scenarios."} Results from the other source stay in their own tab.</td></tr>`;
+    }).join("") || `<tr><td colspan="${headings.length}" class="empty-state"><strong>No ${modeLabel().toLowerCase()} evaluations for this agent ${dateFiltered() ? "in this date range" : "yet"}.</strong>${dateFiltered() ? "Change or clear the dates to see other results." : mode === "recorded" ? "Select completed sessions above to evaluate retained evidence." : "Run a synthetic suite above to evaluate controlled scenarios."} Results from the other source stay in their own tab.</td></tr>`;
     setResultHtml(element("runs"), html);
   }
   function renderAlerts() {
@@ -340,18 +350,26 @@
       element("session-selector-title").textContent = `Select recorded ${agent.name} sessions`;
     }
     const agentRuns = snapshot.runs.filter(run => overview || run.agentId === agentId);
-    renderMetrics(agentRuns.filter(run => run.mode === mode));
+    const visibleRuns = agentRuns.filter(run => run.mode === mode && inDateRange(run));
+    element("overview-range").textContent = dateFiltered() ? rangeLabel() : "All retained attempts";
+    element<HTMLButtonElement>("results-clear").disabled = !dateFiltered();
+    element("results-filter-note").textContent = resultsFrom.value && resultsTo.value && resultsFrom.value > resultsTo.value
+      ? "Start date must be on or before end date." : "";
+    renderMetrics(visibleRuns);
     if (overview) renderAgentCards();
-    else renderHistory(agentRuns.filter(run => run.mode === mode));
+    else renderHistory(visibleRuns);
+    const cardScope = dateFiltered() ? "only attempts in the selected date range" : "all retained attempts";
     element("window").textContent = mode === "simulated" && evaluator === "llm"
-      ? `Weekly comparison baseline: ${snapshot.baseline.from} – ${snapshot.baseline.to} · ${snapshot.timezone}. Only comparable scheduled synthetic runs enter that baseline. Dashboard cards include all retained attempts.`
-      : `Schedule timezone: ${snapshot.timezone}. Dashboard cards include all retained attempts for this source; they are not a weekly regression baseline.`;
+      ? `Weekly comparison baseline: ${snapshot.baseline.from} – ${snapshot.baseline.to} · ${snapshot.timezone}. Only comparable scheduled synthetic runs enter that baseline. Dashboard cards include ${cardScope}.`
+      : `Schedule timezone: ${snapshot.timezone}. Dashboard cards include ${cardScope} for this source; they are not a weekly regression baseline.`;
     renderSchedules(); renderAlerts();
     element("fidelity-note").textContent = snapshot.fidelityNote;
     const fidelity = snapshot.fidelity.filter(pair => agentRuns.some(run => run.id === pair.simulatedId));
     const pairs = fidelity.filter(pair => pair.recordedIds.length);
     element("fidelity").innerHTML = pairs.map(pair => `<p>${esc(agentRuns.find(run => run.id === pair.simulatedId)?.scenarioId)} · ${pair.recordedIds.length} comparable recorded runs <button data-pair="${esc(pair.simulatedId)}:${esc(pair.recordedIds[0])}">Compare steps</button></p>`).join("") || `No comparison data yet. ${fidelity.length} synthetic runs currently unmatched.`;
-    setResultHtml(element("batches"), snapshot.batches.filter(batch => batch.agentId === agentId && batch.mode === mode).map(batchHtml).join("") || `No ${modeLabel().toLowerCase()} batches for this agent.`);
+    const visibleRunIds = new Set(visibleRuns.map(run => run.id));
+    setResultHtml(element("batches"), snapshot.batches.filter(batch => batch.agentId === agentId && batch.mode === mode
+      && (!dateFiltered() || batch.runIds.some(id => visibleRunIds.has(id)))).map(batchHtml).join("") || `No ${modeLabel().toLowerCase()} batches for this agent${dateFiltered() ? " in this date range" : ""}.`);
     setResultHtml(element("calibrations"), snapshot.calibrations.filter(calibration => (calibration.agentId || "tv") === agentId).map(calibration => `<details data-result-id="${esc(calibration.id)}"><summary data-focus-key="${esc(calibration.id)}">${esc(calibration.judgeModel)} · ${badge(calibration.passed ? "pass" : "fail")} · ${esc(date(calibration.createdAt))}</summary>${calibration.results.map(result => calibrationHtml(result, agentId)).join("")}${calibration.limitation ? `<p class="muted">${esc(calibration.limitation)}</p>` : ""}</details>`).join("") || "<p class=muted>The judge has not been validated against the reference cases yet.</p>");
     updateControls();
   }
@@ -752,6 +770,10 @@
     url.searchParams.set("evaluator", evaluator);
     if (agentId === "overview") url.searchParams.delete("agentId");
     else url.searchParams.set("agentId", agentId);
+    for (const [key, value] of [["from", resultsFrom.value], ["to", resultsTo.value]]) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
     url.searchParams.delete("sessionId");
     history.replaceState(null, "", url);
   }
@@ -791,6 +813,8 @@
   bindTabs("source", runModes, next => { mode = next; updateLocation(); render(); });
   bindTabs("evaluator", evaluators, next => { evaluator = next; updateLocation(); render(); });
   bindTabs("agent", agentIds, changeAgent);
+  for (const input of [resultsFrom, resultsTo]) input.onchange = () => { updateLocation(); render(); };
+  element("results-clear").onclick = () => { resultsFrom.value = ""; resultsTo.value = ""; updateLocation(); render(); resultsFrom.focus(); };
   document.querySelector<HTMLAnchorElement>('.guide-link')!.onclick = () => { element<HTMLDetailsElement>("scoring-guide").open = true; };
   element("close").onclick = () => detail.close();
   detail.addEventListener("close", () => {
@@ -875,6 +899,7 @@
   }
   if (params.get("mode") === "simulated") mode = "simulated";
   if (params.get("evaluator") === "code") evaluator = "code";
+  resultsFrom.value = params.get("from") || ""; resultsTo.value = params.get("to") || "";
   if (params.has("sessionId")) {
     mode = "recorded";
     sessionsInitialized = true;
