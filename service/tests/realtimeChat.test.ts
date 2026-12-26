@@ -402,7 +402,7 @@ test("muted sessions stay open while live output is still streaming", (t) => {
     fixture.azure.receive({ type: "session.output_audio.delta", delta: "more audio" });
   }
   assert.ok(!fixture.azure.sent.some((event) => event.type === "session.close"));
-  t.mock.timers.tick(1200);
+  t.mock.timers.tick(2500);
   assert.ok(fixture.client.sent.some((event) => event.type === "response_done"));
   t.mock.timers.tick(5000);
   assert.equal(fixture.azure.sent.at(-1)?.type, "session.close");
@@ -425,12 +425,50 @@ test("endless silent audio cannot keep a finished reply or a muted session open"
   packet(-5000);
   for (let i = 0; i < 5; i++) packet(37);
   packet(5000);
-  assert.equal(count("audio_delta"), 7);
+  assert.equal(count("audio_delta"), 10); // Three leading packets, then the reply.
   assert.equal(count("response_done"), 0);
   client.receive({ type: "input_end" });
   for (let i = 0; i < 80; i++) packet(37);
   assert.equal(count("response_done"), 1);
   assert.equal(client.sent.at(-1)?.type, "response_done");
   assert.equal(azure.sent.at(-1)?.type, "session.close");
+  cleanup(fixture);
+});
+
+test("a soft onset is replayed in order when speech or a transcript starts the reply", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const quiet = (id: number) => { const pcm = Buffer.alloc(8); pcm.writeInt16LE(id, 0); return pcm.toString("base64"); };
+  const loud = quiet(5000);
+  for (const start of [
+    { type: "session.output_audio.delta", delta: loud },
+    { type: "session.output_transcript.delta", delta: "Hi" },
+  ]) {
+    const fixture = proxyFixture();
+    for (let id = 1; id <= 6; id++) fixture.azure.receive({ type: "session.output_audio.delta", delta: quiet(id) });
+    t.mock.timers.tick(1000);
+    assert.equal(fixture.client.sent.length, 0);
+    fixture.azure.receive(start);
+    const audio = fixture.client.sent.filter((event) => event.type === "audio_delta").map((event) => event.audio);
+    assert.deepEqual(audio, [quiet(4), quiet(5), quiet(6), ...(start.delta === loud ? [loud] : [])]);
+    cleanup(fixture);
+  }
+});
+
+test("a two-second pause inside a reply does not finish it", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fixture = proxyFixture();
+  const packet = (peak: number) => {
+    const pcm = Buffer.alloc(8);
+    pcm.writeInt16LE(peak, 0);
+    fixture.azure.receive({ type: "session.output_audio.delta", delta: pcm.toString("base64") });
+    t.mock.timers.tick(100);
+  };
+  const done = () => fixture.client.sent.filter((event) => event.type === "response_done").length;
+  packet(5000);
+  for (let i = 0; i < 20; i++) packet(0);
+  packet(5000);
+  assert.equal(done(), 0);
+  for (let i = 0; i < 30; i++) packet(0);
+  assert.equal(done(), 1);
   cleanup(fixture);
 });
