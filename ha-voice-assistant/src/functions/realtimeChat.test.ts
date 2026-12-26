@@ -137,7 +137,7 @@ test("the command mic closes after 30 seconds and a disconnect resolves it immed
   const turn = chat.startRealtimeVoiceTurn();
   await vi.advanceTimersByTimeAsync(0);
   FakeWebSocket.instances[0].ready();
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   expect(stopTrack).toHaveBeenCalledTimes(1);
 
@@ -179,7 +179,7 @@ test("an asynchronous job response error releases the paused wake-word listener"
   await vi.advanceTimersByTimeAsync(0);
   const socket = FakeWebSocket.instances[0];
   socket.ready();
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   const onJob = vi.fn();
   const onSpeechEnd = vi.fn();
@@ -396,7 +396,7 @@ test("GPT Live audio uses server timing gaps while leaving the microphone open",
   expect(second.start.mock.calls[0][0] - first.start.mock.calls[0][0]).toBeCloseTo(1);
   expect(stopTrack).not.toHaveBeenCalled();
   receive({ type: "response_done", fullText: "Short answer" });
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   expect(FakeWebSocket.instances[0].send).toHaveBeenCalledWith(JSON.stringify({ type: "input_end" }));
 });
@@ -456,7 +456,7 @@ test("the ready cue waits for a dispatched frame, then an ended track recovers w
     "input_start", "input_audio", "input_audio",
   ]);
   receive({ type: "agent_run_paused" });
-  await vi.advanceTimersByTimeAsync(28001);
+  await vi.advanceTimersByTimeAsync(29001);
   await turn;
   expect(stopTrack).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
@@ -511,7 +511,7 @@ test("an interrupted response with no replacement cannot block wake rearming", a
   queueSpeech(8);
   receive({ type: "response_done", fullText: "interrupted" });
   receive({ type: "speech_started" });
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -581,7 +581,7 @@ test("a replacement stream granted after the mic deadline is immediately release
   let release!: (stream: MediaStream) => void;
   getUserMedia.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
   stream.getAudioTracks()[0].dispatchEvent(new Event("ended"));
-  await vi.advanceTimersByTimeAsync(1001);
+  await vi.advanceTimersByTimeAsync(2001);
   await turn;
   release(makeStream());
   await vi.advanceTimersByTimeAsync(0);
@@ -609,7 +609,7 @@ test("backend input stays open while a replacement microphone is acquired and cl
 
 async function finishFirstTurnThenSpeakOutsideIt() {
   const { turn, output } = await beginVoice();
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   receive({ type: "async_job_finished", status: "completed" });
   queueSpeech(5);
@@ -624,7 +624,7 @@ test("a reply that finishes generating during the wake handoff still completes i
   await vi.advanceTimersByTimeAsync(6000);
   expect(onDone).toHaveBeenCalledExactlyOnceWith("The job is done");
   expect(localStorage.getItem("voiceAssistantMessageHistory")).toContain("The job is done");
-  await vi.advanceTimersByTimeAsync(24001);
+  await vi.advanceTimersByTimeAsync(25001);
   await next;
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -687,7 +687,7 @@ test("a session that closes during an async reply after a text turn releases ann
 
 test("a new turn on an open socket reopens backend input before waiting for the microphone", async () => {
   const { turn } = await beginVoice();
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   expect(sentTypes().at(-1)).toBe("input_end");
   let release!: (stream: MediaStream) => void;
@@ -702,5 +702,35 @@ test("a new turn on an open socket reopens backend input before waiting for the 
   chat.stopRealtimeChat();
   await next;
   expect(sentTypes().at(-1)).toBe("input_end");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a reply first heard just after the mic cutoff is not lost", async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(30001);
+  expect(stopTrack).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(resolved).toBe(false);
+  receive({ type: "transcript_delta", text: "Late" });
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(resolved).toBe(false);
+  receive({ type: "response_done", fullText: "Late" });
+  await vi.advanceTimersByTimeAsync(0);
+  await turn;
+  expect(onDone).toHaveBeenCalledWith("Late");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("an idle turn returns to wake listening one second after the mic cutoff", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(30999);
+  expect(resolved).toBe(false);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(resolved).toBe(true);
   expect(vi.getTimerCount()).toBe(0);
 });

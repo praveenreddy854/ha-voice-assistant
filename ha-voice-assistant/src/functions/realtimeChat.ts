@@ -25,6 +25,7 @@ let micDeadline = 0;
 let cancelMicRetry: (() => void) | undefined;
 let onMicReady: (() => void) | undefined;
 let replyTimer: ReturnType<typeof setTimeout> | undefined;
+let onsetTimer: ReturnType<typeof setTimeout> | undefined;
 let micObservers: Array<() => void> = [];
 
 let activeSessionReady = false;
@@ -120,6 +121,7 @@ let listeningWindowInterval: ReturnType<typeof setInterval> | null = null;
 
 const SAMPLE_RATE = 24000;
 const LISTENING_WINDOW_MS = 30000;
+const REPLY_ONSET_MS = 1000;
 
 interface RealtimeVoiceTurnOptions {
   /** Once the warmup has finished and the first frame has been sent. */
@@ -168,6 +170,7 @@ function resolveCurrentTurn(): void {
   turnLifecycleVersion++;
   completionVersion++;
   clearTimeout(replyTimer);
+  clearTimeout(onsetTimer);
   onMicReady = undefined;
   clearListeningWindow();
   stopMicStreaming();
@@ -228,8 +231,9 @@ function startListeningWindow(durationMs: number): void {
     clearListeningWindow();
     stopMicStreaming();
     watchExpiredTurn();
-    // The microphone cap does not end reasoning, streaming, or playback.
-    resolveExpiredTurnWhenFinished();
+    // The microphone cap does not end reasoning, streaming, or playback. A reply
+    // may also have just begun too quietly for the proxy to forward it yet.
+    onsetTimer = setTimeout(resolveExpiredTurnWhenFinished, REPLY_ONSET_MS);
   }, durationMs);
 }
 
