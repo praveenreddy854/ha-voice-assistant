@@ -171,6 +171,7 @@ function resolveCurrentTurn(): void {
   completionVersion++;
   clearTimeout(replyTimer);
   clearTimeout(onsetTimer);
+  onsetTimer = undefined;
   onMicReady = undefined;
   clearListeningWindow();
   stopMicStreaming();
@@ -197,7 +198,7 @@ function releaseOutsideTurnSpeech(): void {
 }
 
 function resolveExpiredTurnWhenFinished(): void {
-  if (currentMode === "voice" && listeningWindowExpired && !assistantResponsePending &&
+  if (currentMode === "voice" && listeningWindowExpired && onsetTimer === undefined && !assistantResponsePending &&
       pendingAssistantWork.size === 0 && activeAgentJobs.size === 0) resolveCurrentTurn();
 }
 
@@ -233,7 +234,10 @@ function startListeningWindow(durationMs: number): void {
     watchExpiredTurn();
     // The microphone cap does not end reasoning, streaming, or playback. A reply
     // may also have just begun too quietly for the proxy to forward it yet.
-    onsetTimer = setTimeout(resolveExpiredTurnWhenFinished, REPLY_ONSET_MS);
+    onsetTimer = setTimeout(() => {
+      onsetTimer = undefined;
+      resolveExpiredTurnWhenFinished();
+    }, REPLY_ONSET_MS);
   }, durationMs);
 }
 

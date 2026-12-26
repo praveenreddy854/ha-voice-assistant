@@ -724,6 +724,28 @@ test("a reply first heard just after the mic cutoff is not lost", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
+test("an earlier reply finishing just after the mic cutoff does not cut off the next one", async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(29900);
+  receive({ type: "transcript_delta", text: "First" });
+  await vi.advanceTimersByTimeAsync(300);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(onDone).toHaveBeenCalledWith("First");
+  expect(resolved).toBe(false);
+  receive({ type: "transcript_delta", text: "Second" });
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(resolved).toBe(false);
+  receive({ type: "response_done", fullText: "Second" });
+  await vi.advanceTimersByTimeAsync(0);
+  await turn;
+  expect(onDone).toHaveBeenLastCalledWith("Second");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test("an idle turn returns to wake listening one second after the mic cutoff", async () => {
   const { turn } = await beginVoice();
   let resolved = false;
