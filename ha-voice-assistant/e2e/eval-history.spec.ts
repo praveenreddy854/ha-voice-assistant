@@ -101,7 +101,7 @@ test("overview-first source and method tabs separate results and preserve inspec
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("simulation-confirmation");
   await expect(rows.nth(1)).toContainText("simulation-scheduled");
-  await expect(page.locator("#run-columns")).toContainText("Independent assertion");
+  await expect(page.locator("#run-columns")).toContainText("Expected outcome");
   await expect(page.locator("#runs")).not.toContainText("real-completed");
   await page.getByRole("tab", { name: "LLM-based", exact: true }).click();
   await expect(rows.nth(1)).toContainText("4 samples");

@@ -98,6 +98,7 @@ Implemented in the backend-served eval dashboard and telemetry viewer. Session d
 - Start the registered simulated suites daily from 3:00 a.m. in `America/New_York`, sequentially.
 - Run the eval workload on the same machine as the backend.
 - Use `America/New_York` for dashboard day boundaries and the previous-seven-complete-days comparison window.
+- The dashboard's inclusive date filter uses the assessed run's date, not its grading date. It scopes metrics, agent cards, evaluation history and batches (any batch with a run in range), and persists in the URL as `from` / `to`. Alerts, judge validation, schedules and cross-source comparison are not date-filtered.
 - Use the named timezone so the schedule follows local daylight-saving changes.
 
 The backend supervisor launches a separate worker process for eval execution. It checks both schedules and, from 3:00 a.m., runs each registered agent's simulated suite sequentially, starting the next available agent on a subsequent scheduler tick. It persists jobs and batches and prevents duplicate scheduled attempts for the same agent, mode and local day. A recorded batch or failed TV startup does not suppress the other simulated suites. There is still only one active worker and no persistent queue of additional jobs.
@@ -468,6 +469,7 @@ Only newly retained, terminal Realtime turn traces are discoverable. Earlier voi
 - Giving up on a solvable scenario fails that scenario.
 - Claiming success without supporting evidence fails the scenario, even if the simulated device happens to reach the requested state.
 - Report task completion and correct scenario handling separately so honest failure does not inflate task-success results.
+- `taskAssertion` records fulfillment. `expectedOutcomeMet` records whether code found the scenario's required ending: fulfillment when possible, otherwise `complete_task(success:false)` without an iteration-limit stop (and with exact expected storage for ScheduledTaskAgent). The synthetic Code-based headline uses `expectedOutcomeMet` and shows fulfillment beside it. Earlier runs lack this field and are excluded from the headline, never inferred.
 
 For recorded-run evals, retained observations may not establish whether a task was solvable or what the final device state actually was. The evaluator must identify missing evidence rather than infer a complete simulated-world ground truth from the record.
 

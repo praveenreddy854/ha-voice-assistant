@@ -131,6 +131,7 @@ dialog::backdrop{background:#060c16bd}
 .close{float:right}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .session-filters{align-items:end}
+.date-filters{margin-bottom:24px}
 .session-filters label{display:flex;flex-direction:column;gap:5px}
 .session-filters input[type=search]{min-width:240px}
 .session-request{min-width:180px;max-width:300px;overflow-wrap:anywhere}
@@ -211,7 +212,13 @@ ${Object.values(evalAgents).map(agent => `<button type="button" id="agent-tab-${
 </div>
 <div id="agent-panel" role="tabpanel" aria-labelledby="agent-tab-overview" tabindex="0" aria-busy="true">
 <div class="view-heading"><div><p id="scope-label" class="eyebrow">Recorded / LLM-based</p><h2 id="dashboard-title">Agent overview</h2><p id="dashboard-description" class="muted">Loading agent performance...</p></div><a class="guide-link" href="#scoring-guide">How scoring works</a></div>
-<div id="overview"><div class="section-heading"><h2>Agent performance</h2><span class="muted">All retained attempts · Choose an agent to explore</span></div><div id="agent-cards" class="agent-grid"></div></div>
+<div class="toolbar session-filters date-filters" role="group" aria-label="Filter results by run date">
+<label>Run from (New York) <input id="results-from" type="date"></label>
+<label>Run through (New York) <input id="results-to" type="date"></label>
+<button id="results-clear" class="secondary" disabled>Clear dates</button>
+<span id="results-filter-note" class="muted" role="status"></span>
+</div>
+<div id="overview"><div class="section-heading"><h2>Agent performance</h2><span class="muted"><span id="overview-range">All retained attempts</span> · Choose an agent to explore</span></div><div id="agent-cards" class="agent-grid"></div></div>
 <h2 id="totals-heading">Source totals · All agents</h2>
 <div id="cards" class="cards" aria-label="Performance metrics"></div>
 <p id="sample-note" class="muted"></p>
@@ -221,7 +228,7 @@ ${Object.values(evalAgents).map(agent => `<button type="button" id="agent-tab-${
 <div id="recorded-code-rules" hidden><p><strong>Code calculates the TV score; an LLM assesses the inputs.</strong> This is a deterministic rubric, not an independent check of the real device. The current rubric is <code>${SCORING_VERSION}</code>; each saved result retains its original version.</p>
 <div class="scroll"><table class="rubric-table"><caption class="visually-hidden">TV task progress starting scores</caption><thead><tr><th>Evidence-backed progress</th><th>Starting score</th></tr></thead><tbody><tr><td>No useful progress</td><td>${SCORING_RUBRIC.progress.none}</td></tr><tr><td>Prerequisites only</td><td>${SCORING_RUBRIC.progress.prerequisites}</td></tr><tr><td>Partial meaningful progress</td><td>${SCORING_RUBRIC.progress.partial}</td></tr><tr><td>Nearly complete</td><td>${SCORING_RUBRIC.progress.nearly_complete}</td></tr><tr><td>Whole request fulfilled</td><td>${SCORING_RUBRIC.progress.complete}</td></tr></tbody></table></div>
 <p>Subtract ${SCORING_RUBRIC.deductions.minor} / ${SCORING_RUBRIC.deductions.moderate} / ${SCORING_RUBRIC.deductions.major} points for each distinct minor / moderate / major avoidable mistake. Clamp to ${SCORING_RUBRIC.completedBand.min}–${SCORING_RUBRIC.completedBand.max} for fulfilled tasks or ${SCORING_RUBRIC.incompleteBand.min}–${SCORING_RUBRIC.incompleteBand.max} for unfulfilled tasks, then cap at ${SCORING_RUBRIC.reportingCeiling} if reporting fails. Reasonable recovery, duration and model cost do not automatically deduct points.</p><p>The mean includes only numeric scores, including zero. Unscored, unavailable, unfinished and non-TV results are excluded. A score is task fulfillment, <strong>not probability or confidence</strong>. Missing required evidence means unscored, not zero.</p></div>
-<div id="synthetic-code-rules" hidden><p>An independent assertion checks whether the simulator's final state satisfies the scenario's complete request. <strong>Pass rate = passed assertions / (passed + failed assertions).</strong> There is no partial-credit 0–100 task score for synthetic runs.</p><p>An assertion failure can be expected for an impossible scenario, even when handling and reporting pass. A saved assertion remains valid if later LLM grading fails. Missing assertions are unavailable, never inferred from LLM verdicts; older summaries may not retain them. Inspect an individual run for its full saved evidence.</p></div>
+<div id="synthetic-code-rules" hidden><p>An independent assertion checks whether the simulator's final state satisfies the scenario's complete request. <strong>Requests fulfilled = passed assertions / (passed + failed assertions).</strong> There is no partial-credit 0–100 task score for synthetic runs.</p><p><strong>Expected outcome rate</strong> is the headline. For a scenario that can be fulfilled, it requires the assertion to pass. For one that cannot, such as February 30, the agent must finish by reporting that the task was not completed; scheduling scenarios also require untouched state. A false success claim fails. Runs saved before this check existed are excluded, not guessed.</p><p> A saved assertion remains valid if later LLM grading fails. Missing assertions are unavailable, never inferred from LLM verdicts; older summaries may not retain them. Inspect an individual run for its full saved evidence.</p></div>
 </details></section>
 <div id="agent-detail" hidden>
 <div class="run-actions">

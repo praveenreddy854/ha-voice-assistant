@@ -188,6 +188,7 @@ async function createSession(
     id: randomUUID(),
     agentType: def.agentType,
     agentLoopSessionId: loopSession.id,
+    toolState: loopSession.toolState,
     steps: [],
     pendingExternalInput: undefined,
     completed: false,

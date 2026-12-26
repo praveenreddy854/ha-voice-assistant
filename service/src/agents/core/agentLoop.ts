@@ -35,6 +35,8 @@ import type { AgentPauseGate } from "./types";
 // ============================================================================
 
 export type AgentToolContext = {
+  /** Session-owned tool state, retained across external-input continuations. */
+  sessionState?: Map<string, unknown>;
   pauseGate?: AgentPauseGate;
   toolExecutionState?: { activeTool: string | null };
 };
@@ -140,6 +142,7 @@ export interface AgentStepResult {
 // ---- Session ----
 
 export interface AgentLoopSession {
+  toolState: Map<string, unknown>;
   id: string;
   requestReceivedAt: string;
   systemMessages: string[];
@@ -300,6 +303,7 @@ export function createAgentLoop(
 
     const session: AgentLoopSession = {
       id: sessionId,
+      toolState: new Map(),
       requestReceivedAt: getRequestContext()?.receivedAt || new Date().toISOString(),
       systemMessages: sessionSystemMessages,
       messages,
@@ -355,6 +359,7 @@ export function createAgentLoop(
         .filter(Boolean)
         .join("\n\n");
       const sharedToolContext: AgentToolContext = {
+        sessionState: session.toolState,
         pauseGate,
         toolExecutionState: { activeTool: null },
       };

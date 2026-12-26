@@ -24,7 +24,7 @@ export function createRealtimeAdapterWithLoop(selection: string, createLoop: (co
     tools: liveVoiceToolDefinitions(REALTIME_TOOLS), limits: REALTIME_EVAL_LIMITS, scope: REALTIME_EVAL_SCOPE,
   });
   return {
-    id: "realtime", version: "realtime-reasoning-simulator-11", scenarios: realtimeScenarios,
+    id: "realtime", version: "realtime-reasoning-simulator-13", scenarios: realtimeScenarios,
     model, promptVersion,
     async execute(input: Scenario, signal: AbortSignal): Promise<Assessment> {
       const scenario = input as Scenario<RealtimeState>;
@@ -39,7 +39,7 @@ export function createRealtimeAdapterWithLoop(selection: string, createLoop: (co
           acceptedEffects: environment.effects, finalFixtureState: environment.state,
           turnResponses: result.turnResponses, scope: REALTIME_EVAL_SCOPE,
         }) });
-        return { finalResponse: result.finalResponse, taskAssertion: environment.taskSatisfied() };
+        return { finalResponse: result.finalResponse, taskAssertion: environment.taskSatisfied(), expectedOutcomeMet: environment.taskSatisfied() };
       });
     },
   };

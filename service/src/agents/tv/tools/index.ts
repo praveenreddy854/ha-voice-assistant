@@ -125,6 +125,7 @@ function resultRequiresCommandResearch(
   toolName: string,
   result: ToolExecutionResult
 ): boolean {
+  if (toolName === "get_device_state") return false;
   if (result.toolSuccess === false) return true;
   if (toolName !== "launch_app" && toolName !== "click_power_button") {
     return false;
@@ -148,6 +149,19 @@ export async function executeTool(
   if (!executor) {
     console.error(`[TV Tools] No executor found for tool: ${toolName}`);
     throw new Error(`Unsupported tool: ${toolName}`);
+  }
+
+  context.targetResolution ??= { unresolvedDeviceNames: new Set() };
+
+  // Read-only discovery and research remain available; a successful lookup of
+  // a different TV cannot authorize replacing a target that was not found.
+  if (DEVICE_COMMAND_TOOLS.has(toolName) && toolName !== "get_device_state" &&
+      context.targetResolution?.unresolvedDeviceNames.size) {
+    return {
+      observation: "Target remains unresolved after a failed device lookup. Ask the user to clarify the device; do not substitute an alternate entity. No Home Assistant request was sent.",
+      needsScreenshot: false,
+      toolSuccess: false,
+    };
   }
 
   const toolArgs = args as unknown as Record<string, unknown>;

@@ -75,6 +75,7 @@ export class EvalStore {
       ...summary, request: assessment?.request, sourceSessionId: run.sourceSessionId || assessment?.sourceSessionId,
       usage: assessment?.usage, metrics: assessment?.metrics,
       ...(run.mode === "simulated" && assessment?.taskAssertion != null ? { taskAssertion: assessment.taskAssertion } : {}),
+      ...(run.mode === "simulated" && assessment?.expectedOutcomeMet != null ? { expectedOutcomeMet: assessment.expectedOutcomeMet } : {}),
     });
   }
   async workerIsActive(): Promise<boolean> {

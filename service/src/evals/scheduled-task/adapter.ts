@@ -65,8 +65,11 @@ export async function createScheduledTaskAdapter(modelOverride?: string): Promis
             return { result: await environment.execute(name, args) };
           },
         });
-        const assertion = environment.assertion(result.finalResponse);
+        const { expectedStateReached, ...assertion } = environment.assertion(result.finalResponse);
         const taskAssertion = assertion.taskSatisfied && !result.stoppedAtIterationLimit;
+        // An unfulfillable request must end with an explicit unsuccessful completion and untouched state.
+        const expectedOutcomeMet = assertion.fulfillable ? taskAssertion
+          : expectedStateReached && !result.stoppedAtIterationLimit && result.completionSuccess === false;
         environment.record({ kind: "final", text: result.finalResponse });
         environment.record({
           kind: "assertion",
@@ -75,7 +78,7 @@ export async function createScheduledTaskAdapter(modelOverride?: string): Promis
             completionSuccess: result.completionSuccess, steps: result.steps,
           }),
         });
-        return { finalResponse: result.finalResponse, taskAssertion };
+        return { finalResponse: result.finalResponse, taskAssertion, expectedOutcomeMet };
       });
     },
   };

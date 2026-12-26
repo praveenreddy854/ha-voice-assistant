@@ -1,6 +1,11 @@
 import { z } from "zod";
 
+export interface TargetResolutionState {
+  unresolvedDeviceNames: Set<string>;
+}
+
 export interface ToolExecutionContext {
+  targetResolution?: TargetResolutionState;
   homeAssistantUrl: string;
   homeAssistantToken: string;
   screenshotBase64?: string;
