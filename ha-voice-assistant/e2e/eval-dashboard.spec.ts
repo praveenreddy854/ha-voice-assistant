@@ -144,22 +144,27 @@ test("known task success does not hide unknown handling or reporting evidence", 
 
 test("synthetic code results use saved assertions even when the LLM disagrees or grading fails", async ({ page }) => {
   const fixture = await openPortal(page, { runs: [
-    makeRun("code-pass", { mode: "simulated", taskAssertion: true }),
-    makeRun("code-fail", { mode: "simulated", taskAssertion: false }),
+    makeRun("code-pass", { mode: "simulated", taskAssertion: true, expectedOutcomeMet: true }),
+    makeRun("code-fail", { mode: "simulated", taskAssertion: false, expectedOutcomeMet: false }),
+    makeRun("impossible-handled", { mode: "simulated", taskAssertion: false, expectedOutcomeMet: true }),
+    makeRun("legacy-code-fail", { mode: "simulated", taskAssertion: false }),
     makeRun("legacy-llm-pass", { mode: "simulated" }),
-    makeRun("judge-error-code-pass", { mode: "simulated", taskAssertion: true, status: "grading_error" }),
+    makeRun("judge-error-code-pass", { mode: "simulated", taskAssertion: true, expectedOutcomeMet: true, status: "grading_error" }),
     makeRun("recorded", { grade: grade(scored(0)) }),
-    makeRun("scheduled-code-fail", { agentId: "scheduled_task", mode: "simulated", taskAssertion: false }),
+    makeRun("scheduled-code-fail", { agentId: "scheduled_task", mode: "simulated", taskAssertion: false, expectedOutcomeMet: false }),
   ] }, { mode: "simulated", evaluator: "code" });
-  await expect(card(page, "tv").locator(".number")).toHaveText("67%");
-  await expect(card(page, "tv")).toContainText("2 passed / 3 known · 1 excluded");
+  await expect(card(page, "tv").locator(".number")).toHaveText("75%");
+  await expect(card(page, "tv")).toContainText("3 passed / 4 known · 2 excluded");
   await expect(card(page, "scheduled_task").locator(".number")).toHaveText("0%");
   await expect(card(page, "realtime").locator(".number")).toHaveText("—");
   await card(page, "tv").getByRole("button", { name: "View agent results" }).click();
-  await expect(metric(page, "Assertions passed").locator(".number")).toHaveText("2");
-  await expect(metric(page, "Assertions failed").locator(".number")).toHaveText("1");
-  await expect(metric(page, "Assertion unavailable").locator(".number")).toHaveText("1");
+  await expect(metric(page, "Requests fulfilled").locator(".number")).toHaveText("40%");
+  await expect(metric(page, "Unexpected outcomes").locator(".number")).toHaveText("1");
+  await expect(metric(page, "Expected outcome unavailable").locator(".number")).toHaveText("2");
   await expect(page.locator('[data-run-id="code-fail"] td').nth(3)).toHaveText("fail");
+  await expect(page.locator('[data-run-id="impossible-handled"] td').nth(3)).toHaveText("fail");
+  await expect(page.locator('[data-run-id="impossible-handled"] td').nth(4)).toHaveText("pass");
+  await expect(page.locator('[data-run-id="legacy-code-fail"] td').nth(4)).toHaveText("Unavailable");
   await expect(page.locator('[data-run-id="legacy-llm-pass"] td').nth(3)).toContainText("Assertion unavailable");
   const failedJudge = page.locator('[data-run-id="judge-error-code-pass"]');
   await expect(failedJudge.locator("td").nth(3)).toHaveText("pass");
@@ -169,7 +174,7 @@ test("synthetic code results use saved assertions even when the LLM disagrees or
   await expect(page.getByRole("region", { name: "LLM-based judgments" })).toContainText("No completed LLM judgments");
   await page.locator("#close").click();
   await page.getByRole("tab", { name: "LLM-based", exact: true }).click();
-  await expect(page.locator("#run-columns")).not.toContainText("Independent assertion");
+  await expect(page.locator("#run-columns")).not.toContainText("Expected outcome");
   await expect(metric(page, "Handling pass rate").locator(".number")).toHaveText("100%");
   await expect(page.locator("#runs")).not.toContainText("recorded");
   expect(fixture.errors).toEqual([]);

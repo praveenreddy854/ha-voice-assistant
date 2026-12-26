@@ -149,9 +149,10 @@
     } finally { clearTimeout(timeout); }
   }
   type JudgmentKind = "task" | "handling" | "reporting" | "recovery";
-  function rate(runs: Run[], kind: JudgmentKind | "assertion") {
-    const verdicts = runs.map(run => kind === "assertion"
-      ? run.taskAssertion === true ? "pass" : run.taskAssertion === false ? "fail" : "unknown"
+  const codeVerdict = (value?: boolean) => value === true ? "pass" : value === false ? "fail" : "unknown";
+  function rate(runs: Run[], kind: JudgmentKind | "assertion" | "expected") {
+    const verdicts = runs.map(run => kind === "assertion" ? codeVerdict(run.taskAssertion)
+      : kind === "expected" ? codeVerdict(run.expectedOutcomeMet)
       : run.status === "completed" ? run.grade?.[kind].verdict : undefined);
     const passed = verdicts.filter(value => value === "pass").length;
     const failed = verdicts.filter(value => value === "fail").length;
@@ -179,11 +180,11 @@
       element("cards").innerHTML = kinds.map(kind => metric(labels[kind], rate(runs, kind).value, rateNote(rate(runs, kind)))).join("")
         + metric("Eval errors", errors, "Evaluation did not finish; not a task verdict.");
     } else if (mode === "simulated") {
-      const checks = rate(runs, "assertion");
-      element("cards").innerHTML = metric("Assertion pass rate", checks.value, rateNote(checks))
-        + metric("Assertions passed", checks.passed, "The final state satisfied the whole request.")
-        + metric("Assertions failed", checks.failed, "Outcome not achieved; handling may still pass.")
-        + metric("Assertion unavailable", checks.missing, "No saved assertion. Not counted as a failure.");
+      const checks = rate(runs, "expected"), fulfilled = rate(runs, "assertion");
+      element("cards").innerHTML = metric("Expected outcome rate", checks.value, rateNote(checks))
+        + metric("Unexpected outcomes", checks.failed, "The run did not end as its scenario requires.")
+        + metric("Requests fulfilled", fulfilled.value, `${rateNote(fulfilled)}. Includes scenarios that cannot be fulfilled.`)
+        + metric("Expected outcome unavailable", checks.missing, "Not saved for older or unfinished runs. Not counted as a failure.");
     } else {
       const scores = numericScores(runs);
       element("cards").innerHTML = metric("Mean TV task score", meanScore(scores), `${scores.length} numeric scores · out of 100 · TV only`)
@@ -207,19 +208,19 @@
     if (!snapshot) return;
     const html = snapshot.agents.map(agent => {
       const runs = snapshot!.runs.filter(run => run.agentId === agent.id && run.mode === mode && inDateRange(run));
-      const errors = evalErrors(runs), primary = rate(runs, evaluator === "code" ? "assertion" : mode === "recorded" ? "task" : "handling");
+      const errors = evalErrors(runs), primary = rate(runs, evaluator === "code" ? "expected" : mode === "recorded" ? "task" : "handling");
       const kinds: JudgmentKind[] = mode === "recorded" ? ["task", "handling", "reporting"] : ["handling", "reporting", "recovery"];
       const failed = evaluator === "code" ? primary.failed > 0 : kinds.some(kind => rate(runs, kind).failed > 0);
       const incomplete = evaluator === "code" ? primary.missing > 0
         : runs.some(run => run.status === "completed" && (!run.grade || kinds.some(kind => run.grade?.[kind].verdict === "unknown")));
-      let label = evaluator === "code" ? "Independent assertion pass rate" : mode === "recorded" ? "Task fulfillment" : "Handling pass rate";
+      let label = evaluator === "code" ? "Expected outcome rate" : mode === "recorded" ? "Task fulfillment" : "Handling pass rate";
       let value = primary.value, note = rateNote(primary), bar = outcomeBar(primary);
       let health = !runs.length ? "No evaluations" : errors ? `${errors} eval error${errors === 1 ? "" : "s"}`
         : failed ? "Failures to review" : incomplete ? "Incomplete evidence" : !primary.known ? "No applicable judgments" : "Known checks pass";
       let healthClass = !runs.length ? "" : errors || failed ? "fail" : incomplete || !primary.known ? "unknown" : "pass";
       let facts = evaluator === "llm"
         ? `<div>Reporting<strong>${esc(rate(runs, "reporting").value)}</strong></div><div>${mode === "recorded" ? "Handling" : "Recovery"}<strong>${esc(rate(runs, mode === "recorded" ? "handling" : "recovery").value)}</strong></div>`
-        : `<div>Passed / failed<strong>${primary.passed} / ${primary.failed}</strong></div><div>Unavailable<strong>${primary.missing}</strong></div>`;
+        : `<div>Requests fulfilled<strong>${esc(rate(runs, "assertion").value)}</strong></div><div>Unavailable<strong>${primary.missing}</strong></div>`;
       const unsupported = evaluator === "code" && mode === "recorded" && agent.id !== "tv";
       if (evaluator === "code" && mode === "recorded") {
         const scores = numericScores(runs), unscored = unscoredCount(runs);
@@ -250,8 +251,8 @@
           ["Outcome first · 0–100", "100 means full fulfillment without deductions. Zero is a real score. Good handling alone does not earn fulfillment credit."],
           ["TV-only, evidence-dependent", "Other agents have LLM judgments, not numeric scores. Unscored means a required evidence component is missing."]]
         : [["Independent final-state check", "Code checks the simulator's actual outcome, not the assistant's success claim or an LLM's opinion."],
-          ["Pass / fail, no partial score", "An impossible scenario may fail the outcome check while passing LLM-based handling and truthful reporting."],
-          ["Unavailable is not a failure", "Only retained assertions enter the pass rate. A later LLM grading error does not erase a saved code result."]];
+          ["Pass / fail, no partial score", "Some scenarios cannot be fulfilled. Leaving state untouched and reporting that the task was not completed is their expected outcome, but never counts as a fulfilled request."],
+          ["Unavailable is not a failure", "Only saved results enter each rate. Runs from before expected outcomes were saved are excluded. A later LLM grading error does not erase a saved code result."]];
     setHtml(element("method-explanation"), `<div class="definition-grid">${definitions.map(([title, explanation]) => `<div><strong>${esc(title)}</strong><p>${esc(explanation)}</p></div>`).join("")}</div>`);
   }
   function provenance(run: Run) {
@@ -270,7 +271,7 @@
     const showMetrics = mode === "simulated";
     const columns = code ? mode === "recorded"
       ? ["Task eval score", "Progress", "Deductions", "Reporting ceiling"]
-      : ["Independent assertion", "Check scope", "LLM grading", "Duration"]
+      : ["Request fulfilled", "Expected outcome", "LLM grading", "Duration"]
       : mode === "recorded" ? ["Task fulfillment", "Handling", "Reporting", "Recovery"]
         : ["Handling", "Reporting", "Recovery", "Evidence gaps"];
     const headings = ["Assessed / graded", "Task / scenario", "Attempt", ...columns, "Evaluation status", mode === "simulated" && !code ? "Prior week / provenance" : "Provenance", ...(!code ? ["Duration"] : []), ...(showMetrics ? ["Assistant turns", "Tool calls", "Agent tokens"] : []), "Evidence"];
@@ -293,7 +294,7 @@
           score?.status === "scored" ? score.reportingCeiling == null ? "Not applied" : `${score.reportingCeiling}/100` : "—"];
       } else {
         cells = [run.taskAssertion == null ? '<span class="unknown">Assertion unavailable</span><br><small>No assertion retained in this summary. Inspect the saved run.</small>' : badge(run.taskAssertion ? "pass" : "fail"),
-          "Whole request / final simulator state", run.status === "grading_error" ? "Grading failed; any saved code result is retained" : run.status === "completed" ? "Completed separately" : "Did not finish", elapsed];
+          run.expectedOutcomeMet == null ? '<span class="unknown">Unavailable</span>' : badge(codeVerdict(run.expectedOutcomeMet)), run.status === "grading_error" ? "Grading failed; any saved code result is retained" : run.status === "completed" ? "Completed separately" : "Did not finish", elapsed];
       }
       return `<tr data-run-id="${esc(run.id)}"><td>${esc(date(run.assessedAt))}<br><small>Graded ${esc(date(run.gradedAt))}</small></td><td>${esc(run.request || run.scenarioId || run.id)}<br><small>${esc(run.assessedModel || "Model unknown")}</small></td><td>${esc(run.attempt.replace(/_/g, " "))}</td>${cells.map(cell => `<td>${cell}</td>`).join("")}<td>${status}</td><td>${provenance(run)}</td>${!code ? `<td>${elapsed}</td>` : ""}${showMetrics ? metricCells(run) : ""}<td><button data-focus-key="${esc(run.id)}" data-run="${esc(run.id)}">Inspect</button></td></tr>`;
     }).join("") || `<tr><td colspan="${headings.length}" class="empty-state"><strong>No ${modeLabel().toLowerCase()} evaluations for this agent ${dateFiltered() ? "in this date range" : "yet"}.</strong>${dateFiltered() ? "Change or clear the dates to see other results." : mode === "recorded" ? "Select completed sessions above to evaluate retained evidence." : "Run a synthetic suite above to evaluate controlled scenarios."} Results from the other source stay in their own tab.</td></tr>`;
@@ -661,7 +662,7 @@
   function assertionDetails(run: Run) {
     if (run.mode !== "simulated") return "";
     const assertion = run.assessment?.taskAssertion;
-    return `<section aria-label="Independent code assertion"><h3>Independent code assertion</h3><p>Checks the complete request against the simulator's final state. The LLM does not decide this result.</p><p>${assertion == null ? "No independent assertion was retained for this run." : `${badge(assertion ? "pass" : "fail")} ${citations((run.assessment?.evidence || []).filter(item => item.kind === "assertion").map(item => item.id))}`}</p>${run.status === "grading_error" ? "<p>LLM grading failed. Any saved code assertion above is still the independent outcome.</p>" : ""}</section>`;
+    return `<section aria-label="Independent code assertion"><h3>Independent code assertion</h3><p>Checks the complete request against the simulator's final state. The LLM does not decide this result.</p><p>${assertion == null ? "No independent assertion was retained for this run." : `${badge(assertion ? "pass" : "fail")} ${citations((run.assessment?.evidence || []).filter(item => item.kind === "assertion").map(item => item.id))}`}</p><p>Expected outcome for this scenario: ${run.assessment?.expectedOutcomeMet == null ? "not saved for this run." : badge(codeVerdict(run.assessment.expectedOutcomeMet))}</p>${run.status === "grading_error" ? "<p>LLM grading failed. Any saved code assertion above is still the independent outcome.</p>" : ""}</section>`;
   }
   function judgmentDetails(run: Run) {
     const grade = run.status === "completed" ? run.grade : undefined;

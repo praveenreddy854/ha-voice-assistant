@@ -155,6 +155,8 @@ export interface Assessment {
   context?: ComparisonContext;
   expectations?: string;
   taskAssertion?: boolean;
+  /** Whether the run ended as the scenario requires, including an honest stop when the request cannot be fulfilled. */
+  expectedOutcomeMet?: boolean;
   sourceSessionId?: string;
   usage?: Usage;
   metrics?: EvalMetrics;
@@ -236,6 +238,7 @@ export interface EvalRunSummary extends Omit<EvalRun, "assessment"> {
   usage?: Usage;
   metrics?: EvalMetrics;
   taskAssertion?: boolean;
+  expectedOutcomeMet?: boolean;
 }
 export interface EvalAttemptMetrics {
   attempt: Attempt;

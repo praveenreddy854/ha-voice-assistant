@@ -38,7 +38,7 @@ export async function createTvAdapter(modelOverride?: string): Promise<AgentAdap
         context: scenario.context, expectations: scenario.expectations,
       }, signal, async telemetry => {
         telemetry.virtualDeviceTimeMs = 0;
-        const { finalResponse, stoppedAtIterationLimit: stopped } = await runOfflineAgentLoop({
+        const { finalResponse, stoppedAtIterationLimit: stopped, completionSuccess } = await runOfflineAgentLoop({
           createLoop: createAgentLoop, systemPrompt, tools, model, maxIterations: cap, initialMessage, signal, telemetry,
           oneToolPerTurn: true,
           record: item => environment.record(item),
@@ -56,9 +56,13 @@ export async function createTvAdapter(modelOverride?: string): Promise<AgentAdap
             return undefined;
           },
         });
+        const taskAssertion = environment.taskSatisfied();
+        // An unreachable or unconfirmed app must end with an explicit unsuccessful completion.
+        const expectedOutcomeMet = scenario.initial.unreachable || scenario.initial.unconfirmed
+          ? !taskAssertion && !stopped && completionSuccess === false : taskAssertion;
         environment.record({ kind: "final", text: finalResponse });
-        environment.record({ kind: "assertion", text: JSON.stringify({ actualFinalState: environment.state, taskSatisfied: environment.taskSatisfied(), virtualDeviceTimeMs: environment.virtualMs, stoppedAtIterationLimit: stopped }) });
-        return { finalResponse, taskAssertion: environment.taskSatisfied() };
+        environment.record({ kind: "assertion", text: JSON.stringify({ actualFinalState: environment.state, taskSatisfied: taskAssertion, virtualDeviceTimeMs: environment.virtualMs, stoppedAtIterationLimit: stopped }) });
+        return { finalResponse, taskAssertion, expectedOutcomeMet };
       });
     } };
 }

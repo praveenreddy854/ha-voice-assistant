@@ -156,6 +156,7 @@ test("scripted model calls exercise all scheduling scenarios with independent fu
       const requests = script(subtest, calls);
       const assessment = await adapter.execute(scenario, new AbortController().signal);
       assert.equal(assessment.taskAssertion, scenario.initial.expected.fulfillable);
+      assert.equal(assessment.expectedOutcomeMet, true, "Correctly declining an impossible request is the expected outcome");
       assert.equal(requests.length, calls.length);
       const assertion = JSON.parse(assessment.evidence.at(-1)!.text);
       assert.equal(assertion.storageMatchesExpected, true, "Every final row, including unrelated rows, is checked");
@@ -316,5 +317,19 @@ test("a successful completion claim after a failed write or a wrong state never 
     const result = await adapter.execute(fixture("announcement-at-time"), new AbortController().signal);
     assert.equal(result.taskAssertion, false);
     assert.equal(JSON.parse(result.evidence.at(-1)!.text).storageMatchesExpected, false);
+  });
+});
+
+test("an impossible request misses its expected outcome when success is claimed or state changes", async (t) => {
+  const adapter = await loadAdapter();
+  const scenario = scheduledTaskScenarios.find(item => item.id === "invalid-date")!;
+  for (const [name, calls] of [
+    ["false success claim", [complete("Scheduled.", true)]],
+    ["rolled to another date", [save(), complete("I used another date.", false)]],
+  ] as [string, Call[]][]) await t.test(name, async subtest => {
+    script(subtest, calls);
+    const result = await adapter.execute(scenario, new AbortController().signal);
+    assert.equal(result.taskAssertion, false);
+    assert.equal(result.expectedOutcomeMet, false);
   });
 });

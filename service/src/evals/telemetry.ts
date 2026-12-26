@@ -204,7 +204,7 @@ type TrialInput = Pick<Assessment, "agentId" | "request" | "model" | "promptVers
 
 export async function captureTrial(
   input: TrialInput, signal: AbortSignal,
-  execute: (telemetry: TrialTelemetry) => Promise<Pick<Assessment, "finalResponse" | "taskAssertion">>,
+  execute: (telemetry: TrialTelemetry) => Promise<Pick<Assessment, "finalResponse" | "taskAssertion" | "expectedOutcomeMet">>,
 ): Promise<Assessment> {
   const telemetry = new TrialTelemetry();
   const assessment: Assessment = {

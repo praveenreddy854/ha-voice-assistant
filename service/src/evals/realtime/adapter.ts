@@ -39,7 +39,7 @@ export function createRealtimeAdapterWithLoop(selection: string, createLoop: (co
           acceptedEffects: environment.effects, finalFixtureState: environment.state,
           turnResponses: result.turnResponses, scope: REALTIME_EVAL_SCOPE,
         }) });
-        return { finalResponse: result.finalResponse, taskAssertion: environment.taskSatisfied() };
+        return { finalResponse: result.finalResponse, taskAssertion: environment.taskSatisfied(), expectedOutcomeMet: environment.taskSatisfied() };
       });
     },
   };
