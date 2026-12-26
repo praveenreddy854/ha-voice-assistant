@@ -5,7 +5,6 @@ import { playPing } from "./functions/chime";
 
 vi.mock("./functions/chime", () => ({ playPing: vi.fn() }));
 vi.mock("./components/TeachingModeUI", () => ({ default: () => null }));
-vi.mock("./skills/gestures/HandGestureDetector", () => ({ default: () => null }));
 
 afterEach(() => {
   vi.useRealTimers();

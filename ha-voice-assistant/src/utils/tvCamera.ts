@@ -23,11 +23,6 @@ async function fetchCameraOnDevice(): Promise<boolean> {
   return _cameraOnDevice;
 }
 
-/** Exposed so other modules can check without re-fetching. */
-export async function isCameraOnDevice(): Promise<boolean> {
-  return fetchCameraOnDevice();
-}
-
 class TvCameraController {
   private stream: MediaStream | null = null;
   private videoElement?: HTMLVideoElement;

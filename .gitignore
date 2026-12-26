@@ -25,9 +25,6 @@ devices.json
 service/device-monitor-jobs.json
 generated_data/
 
-# ML models (downloaded by service/scripts/download-models.js)
-service/models/
-
 # Secrets / credentials
 *.key
 *.pem
@@ -39,6 +36,3 @@ service/graphify-out
 # Locally generated Apple Shortcut build output.
 service/shortcuts/*.shortcut
 service/dist/shortcuts/
-
-# Optional local Python runtime for gesture detection
-service/.venv/
