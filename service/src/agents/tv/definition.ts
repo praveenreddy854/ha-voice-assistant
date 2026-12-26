@@ -30,6 +30,7 @@ import {
   TOOLS_NEEDING_EXTERNAL_INPUT,
   getToolActionSummary,
 } from "./tools";
+import type { TargetResolutionState } from "./tools/types";
 import { TvToolName, TvToolArguments, TvAgentStep } from "./types";
 import { getKnownDeviceStates, callHAServiceDirect } from "../../ha";
 import {
@@ -194,6 +195,14 @@ function buildTools(): ToolDefinition[] {
             options?.abortSignal,
             pauseGate
           );
+          // Store authorization-relevant lookup failures on the loop session,
+          // so screenshots/continuations cannot erase an unresolved target.
+          let targetResolution = runContext?.sessionState?.get("tv.targetResolution") as TargetResolutionState | undefined;
+          if (!targetResolution) {
+            targetResolution = { unresolvedDeviceNames: new Set() };
+            runContext?.sessionState?.set("tv.targetResolution", targetResolution);
+          }
+          context.targetResolution = targetResolution;
           const result = await executeTvTool(
             toolName as TvToolName,
             args as unknown as TvToolArguments,
@@ -406,9 +415,16 @@ export const tvAgentDefinition: AgentDefinition = {
       console.warn("[TV Agent] Error saving screenshot file:", saveError);
     }
 
-    // Check if device went to standby during the screenshot round-trip
-    const wakeResult = await ensureDeviceAwake();
-    let standbyWarning = "";
+    // A screenshot is still useful for discovery, but must not bypass the
+    // same unresolved-target state that blocks mutating tool calls.
+    const targetResolution = session.toolState.get("tv.targetResolution") as TargetResolutionState | undefined;
+    const targetUnresolved = (targetResolution?.unresolvedDeviceNames.size ?? 0) > 0;
+    const wakeResult = targetUnresolved
+      ? { woken: false, state: "unknown" }
+      : await ensureDeviceAwake();
+    let standbyWarning = targetUnresolved
+      ? "\nTarget remains unresolved. No automatic wake was attempted. Ask the user to clarify the TV before issuing commands."
+      : "";
     if (wakeResult.woken) {
       console.log(
         `[TV Agent] Device was in standby when screenshot arrived — auto-woke, now: ${wakeResult.state}`

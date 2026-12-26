@@ -152,6 +152,8 @@ export interface AgentSession {
   id: string;
   agentType: AgentType;
   agentLoopSessionId: string;
+  /** The loop's session-owned tool state, shared with external-input hooks. */
+  toolState: Map<string, unknown>;
   steps: AgentStep[];
   pendingExternalInput?: PendingExternalInput;
   completed: boolean;
