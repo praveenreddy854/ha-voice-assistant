@@ -29,8 +29,10 @@ confirms listening; unexpected `end`, network, and capture errors trigger a fres
 recognizer with backoff capped at 30 seconds. Permission denial is shown in the UI
 and requires explicitly starting again after access is restored.
 
-A five-second health check recovers missing start/end events and renews idle
-recognizers after five minutes. Recent speech defers renewal. Returning from
+A five-second health check recovers missing start/end events and renews
+recognizers after 60 seconds without recognized text, or five minutes in any case.
+Speech in progress defers renewal by at most 15 and 60 seconds respectively.
+`no-speech` errors restart after 500 ms without growing the backoff. Returning from
 sleep, restoring the page, or regaining network connectivity also checks recovery.
 Stopping a recognizer waits at most one second for the browser's `end` event.
 Generation checks prevent late callbacks, socket events, and microphone streams
