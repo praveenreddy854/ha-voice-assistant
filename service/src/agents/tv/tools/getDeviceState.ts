@@ -16,6 +16,9 @@ export type GetDeviceStateInput = z.infer<typeof inputSchema>;
 
 async function execute(args: GetDeviceStateInput, context: ToolExecutionContext): Promise<ToolExecutionResult> {
   const parsed = inputSchema.parse(args);
+  // Block commands before fetching, so a failed inventory request also leaves
+  // the named target unresolved. Only an exact match below clears it.
+  if (parsed.device_name) context.targetResolution?.unresolvedDeviceNames.add(parsed.device_name);
   const allDeviceStates = await getKnownDeviceStates();
   let deviceStates;
   let observationPrefix;
@@ -38,7 +41,6 @@ async function execute(args: GetDeviceStateInput, context: ToolExecutionContext)
       s.entity_id === `remote.${parsed.device_name}` ||
       s.entity_id === `media_player.${parsed.device_name}`);
     if (!exactTarget) {
-      context.targetResolution?.unresolvedDeviceNames.add(parsed.device_name);
       const availableDevices = allDeviceStates
         .filter((s) => {
           const name = s.entity_id.split(".")[1];

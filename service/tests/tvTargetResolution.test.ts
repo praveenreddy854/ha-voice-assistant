@@ -109,3 +109,25 @@ test("exact target recovery permits commands while a different session stays blo
   assert.equal((await executeTool("click_power_button", args, blocked)).toolSuccess, false);
   assert.equal(post.mock.callCount(), 1);
 });
+
+test("a rejected inventory request keeps the named TV unresolved until its own lookup succeeds", async t => {
+  let online = false;
+  t.mock.method(axios, "get", async () => {
+    if (!online) throw new Error("Home Assistant unavailable");
+    return { status: 200, data: [state("remote.example_tv"), state("remote.example_tv_2")] };
+  });
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify(state("remote.example_tv"))));
+  const post = t.mock.method(axios, "post", async () => ({ status: 200, data: [] }));
+  const ctx = context();
+  const failed = await read("example_tv", ctx).catch(() => undefined);
+  assert.notEqual(failed?.toolSuccess, true);
+  online = true;
+  assert.equal((await read("example_tv_2", ctx)).toolSuccess, true);
+  const press = (remote_entity_id: string) => executeTool("click_power_button", { remote_entity_id, desired_state: "on", reason: "Wake" }, ctx);
+  const blocked = await press("remote.example_tv_2");
+  assert.equal(blocked.toolSuccess, false);
+  assert.match(blocked.observation, /target.*unresolved/i);
+  assert.equal(post.mock.callCount(), 0);
+  assert.equal((await read("example_tv", ctx)).toolSuccess, true);
+  assert.equal((await press("remote.example_tv")).toolSuccess, true);
+});
