@@ -4,11 +4,9 @@
   "main": "index.js",
   "scripts": {
     "start": "NODE_ENV=production node dist/index.js",
-    "predev": "node scripts/download-models.js",
-    "prebuild": "node scripts/download-models.js",
     "build": "tsc && node scripts/copy-prompts.js",
     "dev": "npm run build && nodemon --watch src --exec tsx src/index.ts",
-    "dev:debug": "node scripts/download-models.js && nodemon --watch src --exec 'tsx --inspect=0.0.0.0:9229' src/index.ts",
+    "dev:debug": "nodemon --watch src --exec 'tsx --inspect=0.0.0.0:9229' src/index.ts",
     "traces": "node trace-viewer.js",
     "traces:prompts": "node trace-viewer.js prompts",
     "traces:errors": "node trace-viewer.js errors",
@@ -18,7 +16,6 @@
     "eval:recorded": "tsx src/evals/worker.ts recorded",
     "eval:calibrate": "tsx src/evals/worker.ts calibrate",
     "eval:compare": "tsx src/evals/compare.ts",
-    "gesture:setup": "tsx scripts/setup-gesture.ts",
     "shortcut:package": "tsx scripts/package-apple-shortcut.ts"
   },
   "keywords": [],

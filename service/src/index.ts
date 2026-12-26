@@ -44,7 +44,6 @@ import "./agents/tv/tvAgent";
 import "./agents/scheduled-task";
 import { saveScreenshot, getLatestScreenshot } from "./agents/common/screenshotStore";
 import { isRtspMode, startRtspCapture, stopRtspCapture } from "./agents/common/rtspCapture";
-import { startGestureMonitor } from "./gestureMonitor";
 import { traceRouter } from "./tracing/traceApi";
 import { dashboardRouter } from "./tracing/dashboardApi";
 import { evalRouter, evalSupervisor } from "./evals/api";
@@ -1175,8 +1174,6 @@ async function startService(): Promise<void> {
   startupStage = "evaluation-supervisors";
   evalSupervisor.start();
   onlineSupervisor.start();
-  startupStage = "gesture-monitor";
-  if (isRtspMode()) startGestureMonitor();
 
   startupStage = "http-server";
   const server = app.listen(port, () => {
