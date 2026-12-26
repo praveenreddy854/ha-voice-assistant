@@ -777,3 +777,27 @@ test("a reply still draining when the next one starts is saved without ending th
   expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("a silent reply finishing in the previous reply's drain cushion waits its turn", async () => {
+  const onDone = vi.fn();
+  const { turn, output } = await beginVoice(onDone);
+  await vi.advanceTimersByTimeAsync(29000);
+  queueSpeech(4);
+  const source = output.createBufferSource.mock.results[0].value;
+  const endsInMs = Math.round((source.start.mock.calls[0][0] + 4) * 1000);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(1000);
+  receive({ type: "transcript_delta", text: "Second" });
+  await vi.advanceTimersByTimeAsync(endsInMs - 1000 + 20);
+  // Playback has ended, but the first reply's 100 ms cushion has not.
+  output.currentTime = endsInMs / 1000 + 0.02;
+  (source.onended as unknown as () => void)();
+  expect(onDone).not.toHaveBeenCalled();
+  receive({ type: "response_done", fullText: "Second" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onDone).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(vi.getTimerCount()).toBe(0);
+});

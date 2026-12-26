@@ -327,7 +327,15 @@ async function waitForQueuedAudio(): Promise<void> {
   }
 }
 
-async function finishResponse(fullText: string, followupExpected: boolean): Promise<void> {
+// Replies complete in the order they finished, even if a later one has no audio.
+let lastCompletion: Promise<void> = Promise.resolve();
+function finishResponse(fullText: string, followupExpected: boolean): void {
+  lastCompletion = completeResponse(fullText, followupExpected, lastCompletion).catch((error) => {
+    console.error("[RealtimeChat] Failed to complete response:", error);
+  });
+}
+
+async function completeResponse(fullText: string, followupExpected: boolean, previous: Promise<void>): Promise<void> {
   const responseVersion = completionVersion;
   const responsePlaybackVersion = playbackVersion;
   const activityVersion = responseActivityVersion;
@@ -335,6 +343,7 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
   // response_done means generation ended, not playback. Keep capturing speech
   // while queued audio drains, and discard this completion if interrupted.
   await waitForQueuedAudio();
+  await previous;
   if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion) return;
   // A newer reply owns the playback and turn state, but this one still finished.
   const superseded = activityVersion !== responseActivityVersion;
@@ -382,7 +391,8 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
     return;
   }
 
-  await ensureMicStreamingForFollowUp();
+  // Reacquiring the mic can take seconds; do not hold up the next completion.
+  void ensureMicStreamingForFollowUp();
 }
 
 function floatToPcm16Base64(input: Float32Array, inputSampleRate: number): string {
@@ -449,7 +459,7 @@ function handleMessage(event: MessageEvent): void {
         break;
 
       case "response_done":
-        void finishResponse(msg.fullText || "", msg.followupExpected === true);
+        finishResponse(msg.fullText || "", msg.followupExpected === true);
         break;
 
       case "session_ended":
