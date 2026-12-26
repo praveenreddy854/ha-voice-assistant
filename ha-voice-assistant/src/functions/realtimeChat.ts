@@ -335,8 +335,10 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
   // response_done means generation ended, not playback. Keep capturing speech
   // while queued audio drains, and discard this completion if interrupted.
   await waitForQueuedAudio();
-  if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion ||
-      activityVersion !== responseActivityVersion) return;
+  if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion) return;
+  // A newer reply owns the playback and turn state, but this one still finished.
+  const superseded = activityVersion !== responseActivityVersion;
+  if (superseded && !fullText.trim()) return;
   if (audioChunksInResponse === 0 && fullText.trim()) {
     console.warn("[RealtimeChat] Response completed without audio deltas");
   }
@@ -346,6 +348,7 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
     syncConversationHistory();
   }
   currentOnDone?.(fullText);
+  if (superseded) return;
   audioChunksInResponse = 0;
   loggedAudioDeltaForResponse = false;
   assistantResponsePending = false;

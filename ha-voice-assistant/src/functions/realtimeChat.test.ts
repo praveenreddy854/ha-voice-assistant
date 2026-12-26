@@ -756,3 +756,24 @@ test("an idle turn returns to wake listening one second after the mic cutoff", a
   expect(resolved).toBe(true);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("a reply still draining when the next one starts is saved without ending the turn", async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(29000);
+  queueSpeech(4);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(500);
+  receive({ type: "transcript_delta", text: "Second" });
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(onDone).toHaveBeenCalledExactlyOnceWith("First");
+  expect(localStorage.getItem("voiceAssistantMessageHistory")).toContain("First");
+  expect(resolved).toBe(false);
+  receive({ type: "response_done", fullText: "Second" });
+  await vi.advanceTimersByTimeAsync(6000);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
