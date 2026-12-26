@@ -408,3 +408,29 @@ test("muted sessions stay open while live output is still streaming", (t) => {
   assert.equal(fixture.azure.sent.at(-1)?.type, "session.close");
   cleanup(fixture);
 });
+
+test("endless silent audio cannot keep a finished reply or a muted session open", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fixture = proxyFixture();
+  const { client, azure } = fixture;
+  const packet = (peak: number) => {
+    const pcm = Buffer.alloc(4800);
+    pcm.writeInt16LE(peak, 100);
+    azure.receive({ type: "session.output_audio.delta", delta: pcm.toString("base64") });
+    t.mock.timers.tick(100);
+  };
+  const count = (type: string) => client.sent.filter((event) => event.type === type).length;
+  for (let i = 0; i < 20; i++) packet(-106);
+  assert.equal(client.sent.length, 0);
+  packet(-5000);
+  for (let i = 0; i < 5; i++) packet(37);
+  packet(5000);
+  assert.equal(count("audio_delta"), 7);
+  assert.equal(count("response_done"), 0);
+  client.receive({ type: "input_end" });
+  for (let i = 0; i < 80; i++) packet(37);
+  assert.equal(count("response_done"), 1);
+  assert.equal(client.sent.at(-1)?.type, "response_done");
+  assert.equal(azure.sent.at(-1)?.type, "session.close");
+  cleanup(fixture);
+});

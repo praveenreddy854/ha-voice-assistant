@@ -78,6 +78,17 @@ function sendAzure(payload: JsonRecord): void {
   azureWs.send(JSON.stringify(payload));
 }
 
+// GPT Live streams near-silent PCM16 between replies and even while muted. In
+// live samples silence peaked near 100 and speech in the thousands.
+const SPEECH_PEAK = 200;
+function hasSpeech(base64: string): boolean {
+  const pcm = Buffer.from(base64, "base64");
+  for (let i = 0; i + 1 < pcm.length; i += 2) {
+    if (Math.abs(pcm.readInt16LE(i)) >= SPEECH_PEAK) return true;
+  }
+  return false;
+}
+
 function appendLiveContext(type: string, content: string, delegationId: string | null = null, socket = azureWs): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return;
   const sendChunk = (chunk: string) => socket.send(JSON.stringify({ type, delegation_id: delegationId, content: chunk }));
@@ -773,10 +784,13 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
           azureReady = true;
           onReady();
           break;
-        case "session.output_audio.delta":
-          sendClient({ type: "audio_delta", audio: event.delta, startMs: event.start_ms, endMs: event.end_ms });
-          speechActivity();
+        case "session.output_audio.delta": {
+          const audible = hasSpeech(String(event.delta || ""));
+          // Keep pauses inside a reply, but never let silence start or extend one.
+          if (audible || speechActive) sendClient({ type: "audio_delta", audio: event.delta, startMs: event.start_ms, endMs: event.end_ms });
+          if (audible) speechActivity();
           break;
+        }
         case "session.output_transcript.delta":
           fullTranscript += event.delta;
           sendClient({ type: "transcript_delta", text: event.delta });

@@ -66,7 +66,9 @@ playback within the original 30-second window. Expiry stops input while accepted
 work and the spoken reply continue.
 
 The GPT Live proxy sends the browser `response_done` after 1.2 seconds without
-new output audio or transcript fragments. This is a grouping heuristic, not an
+new audible output or transcript fragments. GPT Live keeps streaming near-silent
+audio between replies and while muted, so silent packets never start or extend a
+reply; pauses inside one are still forwarded. This is a grouping heuristic, not an
 authoritative model or speech-completion event. The browser waits for buffered
 audio to drain before completing that response and ignores completion callbacks
 invalidated by a newer response, interruption, or Stop action.
