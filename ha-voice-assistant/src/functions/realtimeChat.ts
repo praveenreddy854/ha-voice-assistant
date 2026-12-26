@@ -19,6 +19,8 @@ let micLifecycleVersion = 0;
 let micSetupTimer: ReturnType<typeof setTimeout> | undefined;
 let micHealthTimer: ReturnType<typeof setInterval> | undefined;
 let micRetries = 0;
+// Whether the backend currently expects microphone input for this session.
+let backendInputOpen = false;
 let micDeadline = 0;
 let cancelMicRetry: (() => void) | undefined;
 let onMicReady: (() => void) | undefined;
@@ -28,6 +30,9 @@ let micObservers: Array<() => void> = [];
 let activeSessionReady = false;
 let activeConnectTimer: ReturnType<typeof setTimeout> | null = null;
 let turnLifecycleVersion = 0;
+// Invalidates a finished response still draining when its turn is interrupted.
+// A turn that inherits an async reply keeps this version so the reply completes.
+let completionVersion = 0;
 let pendingConnectResolvers: Array<(ws: WebSocket) => void> = [];
 let pendingConnectRejectors: Array<(error: Error) => void> = [];
 
@@ -161,6 +166,7 @@ function resolveCurrentTurn(): void {
     voiceTurnResolved = true;
   }
   turnLifecycleVersion++;
+  completionVersion++;
   clearTimeout(replyTimer);
   onMicReady = undefined;
   clearListeningWindow();
@@ -310,14 +316,14 @@ async function waitForQueuedAudio(): Promise<void> {
 }
 
 async function finishResponse(fullText: string, followupExpected: boolean): Promise<void> {
-  const lifecycleVersion = turnLifecycleVersion;
+  const responseVersion = completionVersion;
   const responsePlaybackVersion = playbackVersion;
   const activityVersion = responseActivityVersion;
 
   // response_done means generation ended, not playback. Keep capturing speech
   // while queued audio drains, and discard this completion if interrupted.
   await waitForQueuedAudio();
-  if (lifecycleVersion !== turnLifecycleVersion || responsePlaybackVersion !== playbackVersion ||
+  if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion ||
       activityVersion !== responseActivityVersion) return;
   if (audioChunksInResponse === 0 && fullText.trim()) {
     console.warn("[RealtimeChat] Response completed without audio deltas");
@@ -609,7 +615,9 @@ function sendUserText(ws: WebSocket, text: string): void {
 async function startMicStreaming(): Promise<void> {
   if (activeMicStart) return activeMicStart;
 
-  stopMicStreaming();
+  // The backend closes a muted idle session after five seconds, sooner than
+  // the reacquisition limit. Keep its input open while replacing a microphone.
+  stopMicStreaming(true);
   const lifecycleVersion = micLifecycleVersion;
   micSetupTimer = setTimeout(() => {
     if (lifecycleVersion !== micLifecycleVersion) return;
@@ -685,7 +693,8 @@ async function startMicStreaming(): Promise<void> {
       micOutput.connect(micContext.destination);
 
       clearTimeout(micSetupTimer);
-      sendJson({ type: "input_start" });
+      if (!backendInputOpen) sendJson({ type: "input_start" });
+      backendInputOpen = true;
       activeMicStream = stream;
       activeMicCtx = micContext;
       activeProcessor = processor;
@@ -767,13 +776,16 @@ async function ensureMicStreamingForFollowUp(): Promise<void> {
   }
 }
 
-function stopMicStreaming(): void {
+function stopMicStreaming(keepBackendInput = false): void {
   clearTimeout(micSetupTimer);
   clearInterval(micHealthTimer);
   cancelMicRetry?.();
   cancelMicRetry = undefined;
   for (const dispose of micObservers.splice(0)) dispose();
-  if (activeProcessor && isWsOpen()) sendJson({ type: "input_end" });
+  if (backendInputOpen && !keepBackendInput) {
+    sendJson({ type: "input_end" });
+    backendInputOpen = false;
+  }
   micLifecycleVersion++;
   activeMicStart = null;
   if (activeProcessor) {
@@ -822,6 +834,7 @@ function resetRealtimeSocket(): void {
   if (activeConnectTimer) clearTimeout(activeConnectTimer);
   activeConnectTimer = null;
   activeSessionReady = false;
+  backendInputOpen = false;
   activeAgentJobs.clear();
   pendingAssistantWork.clear();
   if (!activeWs) return;
@@ -849,7 +862,7 @@ function connectRealtime(): Promise<WebSocket> {
   }
 
   return new Promise<WebSocket>((resolve, reject) => {
-    const wsUrl = new URL(`${BASE_URL.replace(/\/$/, "")}/realtime-chat`, window.location.href);
+    const wsUrl = new URL(`${BASE_URL}/realtime-chat`, window.location.href);
     wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(wsUrl.href);
     activeWs = ws;
@@ -896,11 +909,14 @@ export async function startRealtimeVoiceTurn(
   onAsyncJobFinished?: () => void,
   options: RealtimeVoiceTurnOptions = {}
 ): Promise<void> {
-  resolveCurrentTurn();
   // A new wake phrase also interrupts audio left after the previous mic window.
-  // Async speech is already arriving for this turn, so preserve its queue.
+  // Async speech is already arriving for this turn, so preserve its queue and
+  // its completion, which may already be waiting for playback to drain.
   const inheritingReply = assistantSpeakingOutsideTurn;
-  if (!inheritingReply) stopAndResetAudioPlayback();
+  const inheritedCompletion = completionVersion;
+  resolveCurrentTurn();
+  if (inheritingReply) completionVersion = inheritedCompletion;
+  else stopAndResetAudioPlayback();
   const lifecycleVersion = ++turnLifecycleVersion;
   currentOnTranscriptDelta = onTranscriptDelta;
   currentOnDone = onDone;
@@ -939,7 +955,14 @@ export async function startRealtimeVoiceTurn(
         if (lifecycleVersion !== turnLifecycleVersion) return;
         const ws = await connectRealtime();
         if (lifecycleVersion !== turnLifecycleVersion) return;
-        await startMicStreaming();
+        try {
+          await startMicStreaming();
+        } catch (error) {
+          // A setup timeout has already reported this failure.
+          if (lifecycleVersion !== turnLifecycleVersion || listeningWindowExpired) return;
+          captureFailed(errorMessage(error, "Unable to open the microphone"));
+          return;
+        }
         if (lifecycleVersion !== turnLifecycleVersion || listeningWindowExpired) return;
         startListeningWindow(LISTENING_WINDOW_MS);
         if (options.initialText?.trim()) {

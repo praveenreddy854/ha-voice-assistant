@@ -453,7 +453,7 @@ test("the ready cue waits for a dispatched frame, then an ended track recovers w
   const sent = socket.send.mock.calls.map(([raw]) => JSON.parse(raw).type);
   expect(sent.filter(type => type === "user_text")).toHaveLength(1);
   expect(sent.filter(type => type.startsWith("input_"))).toEqual([
-    "input_start", "input_audio", "input_end", "input_start", "input_audio",
+    "input_start", "input_audio", "input_audio",
   ]);
   receive({ type: "agent_run_paused" });
   await vi.advanceTimersByTimeAsync(28001);
@@ -587,5 +587,79 @@ test("a replacement stream granted after the mic deadline is immediately release
   await vi.advanceTimersByTimeAsync(0);
   expect(stopTrack).toHaveBeenCalledTimes(2);
   expect(FakeAudioContext.instances).toHaveLength(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+const sentTypes = () => FakeWebSocket.instances[0].send.mock.calls.map(([raw]) => JSON.parse(raw).type as string);
+
+test("backend input stays open while a replacement microphone is acquired and closes if that fails", async () => {
+  const stream = makeStream();
+  getUserMedia.mockResolvedValueOnce(stream);
+  const { turn } = await beginVoice();
+  getUserMedia.mockImplementationOnce(() => new Promise(() => {}));
+  stream.getAudioTracks()[0].dispatchEvent(new Event("ended"));
+  await vi.advanceTimersByTimeAsync(9000);
+  // The backend closes a muted idle session after five seconds.
+  expect(sentTypes()).not.toContain("input_end");
+  await vi.advanceTimersByTimeAsync(1001);
+  await turn;
+  expect(sentTypes().filter(type => type === "input_end")).toHaveLength(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+async function finishFirstTurnThenSpeakOutsideIt() {
+  const { turn, output } = await beginVoice();
+  await vi.advanceTimersByTimeAsync(30001);
+  await turn;
+  receive({ type: "async_job_finished", status: "completed" });
+  queueSpeech(5);
+  return output;
+}
+
+test("a reply that finishes generating during the wake handoff still completes in the inherited turn", async () => {
+  await finishFirstTurnThenSpeakOutsideIt();
+  receive({ type: "response_done", fullText: "The job is done" });
+  const onDone = vi.fn();
+  const next = chat.startRealtimeVoiceTurn(undefined, onDone);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(onDone).toHaveBeenCalledExactlyOnceWith("The job is done");
+  expect(localStorage.getItem("voiceAssistantMessageHistory")).toContain("The job is done");
+  await vi.advanceTimersByTimeAsync(24001);
+  await next;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a new command still discards the completion of a reply it interrupted", async () => {
+  const oldDone = vi.fn(), newDone = vi.fn();
+  const { turn } = await beginVoice(oldDone);
+  queueSpeech(5);
+  receive({ type: "response_done", fullText: "Interrupted answer" });
+  const next = chat.startRealtimeVoiceTurn(undefined, newDone);
+  await turn;
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(oldDone).not.toHaveBeenCalled();
+  expect(newDone).not.toHaveBeenCalled();
+  chat.stopRealtimeChat();
+  await next;
+});
+
+test("a failed microphone handoff lets the inherited reply finish before announcements resume", async () => {
+  const output = await finishFirstTurnThenSpeakOutsideIt();
+  getUserMedia.mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"));
+  const setBusy = vi.spyOn(chat.announcements, "setBusy");
+  const onDone = vi.fn(), onError = vi.fn();
+  let resolved = false;
+  const next = chat.startRealtimeVoiceTurn(undefined, onDone, onError).then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onError).toHaveBeenCalledOnce();
+  expect(resolved).toBe(false);
+  // The new turn marks speech busy; nothing may release it during playback.
+  expect(setBusy.mock.calls.at(-1)).toEqual([true]);
+  receive({ type: "response_done", fullText: "The job is done" });
+  await vi.advanceTimersByTimeAsync(6000);
+  await next;
+  expect(onDone).toHaveBeenCalledExactlyOnceWith("The job is done");
+  expect(setBusy.mock.calls.at(-1)).toEqual([false]);
+  expect(output.createBufferSource.mock.results[0].value.stop).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });

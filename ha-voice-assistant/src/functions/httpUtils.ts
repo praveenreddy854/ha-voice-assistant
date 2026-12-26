@@ -1,9 +1,10 @@
 import axios, { AxiosRequestConfig, AxiosResponse } from "axios";
 
-export const BASE_URL =
+export const BASE_URL = (
   import.meta.env.VITE_API_BASE_URL ||
   import.meta.env.REACT_APP_API_BASE_URL ||
-  "http://localhost:3005/api";
+  "http://localhost:3005/api"
+).replace(/\/+$/, "");
 
 export async function httpGet<T = any>(
   urlPath: string,
