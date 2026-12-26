@@ -663,3 +663,44 @@ test("a failed microphone handoff lets the inherited reply finish before announc
   expect(output.createBufferSource.mock.results[0].value.stop).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("a session that closes during an async reply after a text turn releases announcements once audio drains", async () => {
+  const text = chat.startRealtimeChat("Start the job");
+  await vi.advanceTimersByTimeAsync(0);
+  FakeWebSocket.instances[0].ready();
+  await vi.advanceTimersByTimeAsync(0);
+  receive({ type: "response_done", fullText: "On it" });
+  await text;
+  const onSpeechEnd = vi.fn();
+  chat.setAsyncAssistantSpeechEndHandler(onSpeechEnd);
+  receive({ type: "async_job_finished", status: "completed" });
+  const setBusy = vi.spyOn(chat.announcements, "setBusy");
+  queueSpeech(5);
+  receive({ type: "session_ended" });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(setBusy.mock.calls.at(-1)).toEqual([true]);
+  expect(onSpeechEnd).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(setBusy.mock.calls.at(-1)).toEqual([false]);
+  expect(onSpeechEnd).toHaveBeenCalledExactlyOnceWith({ followupExpected: false });
+});
+
+test("a new turn on an open socket reopens backend input before waiting for the microphone", async () => {
+  const { turn } = await beginVoice();
+  await vi.advanceTimersByTimeAsync(30001);
+  await turn;
+  expect(sentTypes().at(-1)).toBe("input_end");
+  let release!: (stream: MediaStream) => void;
+  getUserMedia.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const next = chat.startRealtimeVoiceTurn();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sentTypes().at(-1)).toBe("input_start");
+  await vi.advanceTimersByTimeAsync(6000);
+  release(makeStream());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sentTypes().filter(type => type === "input_start")).toHaveLength(2);
+  chat.stopRealtimeChat();
+  await next;
+  expect(sentTypes().at(-1)).toBe("input_end");
+  expect(vi.getTimerCount()).toBe(0);
+});

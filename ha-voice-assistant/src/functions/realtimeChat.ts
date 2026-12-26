@@ -181,12 +181,16 @@ function failCurrentTurn(message: string): void {
   stopAndResetAudioPlayback();
   currentOnError?.(message);
   resolveCurrentTurn();
-  if (assistantSpeakingOutsideTurn) {
-    assistantSpeakingOutsideTurn = false;
-    assistantSpeakingOutsideTurnFollowup = false;
-    announcements.setBusy(false);
-    globalOnAsyncAssistantSpeechEnd?.({ followupExpected: false });
-  }
+  releaseOutsideTurnSpeech();
+}
+
+// The session ended before an async reply could report completion.
+function releaseOutsideTurnSpeech(): void {
+  if (!assistantSpeakingOutsideTurn) return;
+  assistantSpeakingOutsideTurn = false;
+  assistantSpeakingOutsideTurnFollowup = false;
+  announcements.setBusy(false);
+  globalOnAsyncAssistantSpeechEnd?.({ followupExpected: false });
 }
 
 function resolveExpiredTurnWhenFinished(): void {
@@ -446,7 +450,9 @@ function handleMessage(event: MessageEvent): void {
           stopMicStreaming();
           const lifecycle = turnLifecycleVersion;
           void waitForQueuedAudio().then(() => {
-            if (lifecycle === turnLifecycleVersion) resolveCurrentTurn();
+            if (lifecycle !== turnLifecycleVersion) return;
+            resolveCurrentTurn();
+            releaseOutsideTurnSpeech();
           });
         }
         break;
@@ -616,8 +622,13 @@ async function startMicStreaming(): Promise<void> {
   if (activeMicStart) return activeMicStart;
 
   // The backend closes a muted idle session after five seconds, sooner than
-  // the reacquisition limit. Keep its input open while replacing a microphone.
+  // the setup limit. Open its input before acquiring a microphone, and keep it
+  // open while replacing one.
   stopMicStreaming(true);
+  if (!backendInputOpen && isWsOpen()) {
+    sendJson({ type: "input_start" });
+    backendInputOpen = true;
+  }
   const lifecycleVersion = micLifecycleVersion;
   micSetupTimer = setTimeout(() => {
     if (lifecycleVersion !== micLifecycleVersion) return;
@@ -693,8 +704,6 @@ async function startMicStreaming(): Promise<void> {
       micOutput.connect(micContext.destination);
 
       clearTimeout(micSetupTimer);
-      if (!backendInputOpen) sendJson({ type: "input_start" });
-      backendInputOpen = true;
       activeMicStream = stream;
       activeMicCtx = micContext;
       activeProcessor = processor;
