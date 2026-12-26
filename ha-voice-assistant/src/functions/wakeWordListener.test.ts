@@ -145,12 +145,70 @@ test("returning from laptop sleep refreshes a stale session", async () => {
   expect(instances).toHaveLength(2);
 });
 
-test("idle renewal waits for recent speech and audio loss recovers without end", async () => {
+const speech = (transcript: string, isFinal = false) => ({ resultIndex: 0, results: [Object.assign([{ transcript }], { isFinal })] });
+
+test("a stall right after a conversation is replaced and hears the wake phrase", async () => {
   listener.start();
-  await vi.advanceTimersByTimeAsync(299000);
+  await vi.advanceTimersByTimeAsync(0);
+  await listener.stop();
+  listener.start();
+  await vi.advanceTimersByTimeAsync(55000);
+  expect(instances).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(instances).toHaveLength(3);
+  instances[2].onresult?.(speech("assistant", true));
+  expect(onTranscript).toHaveBeenCalledWith("assistant");
+});
+
+test("sound without recognized text cannot postpone renewal", async () => {
+  listener.start();
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 40; i++) {
+    instances[0].onspeechstart?.();
+    await vi.advanceTimersByTimeAsync(2000);
+  }
+  expect(instances).toHaveLength(2);
+});
+
+test("speech that just started defers renewal briefly", async () => {
+  listener.start();
+  await vi.advanceTimersByTimeAsync(59000);
   instances[0].onspeechstart?.();
-  await vi.advanceTimersByTimeAsync(6000);
+  await vi.advanceTimersByTimeAsync(2000);
   expect(instances).toHaveLength(1);
+  instances[0].onresult?.(speech("hey assistant", true));
+  expect(onTranscript).toHaveBeenCalledWith("hey assistant");
+});
+
+test("continuous background speech cannot keep one recognizer past six minutes", async () => {
+  listener.start();
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 175; i++) {
+    instances[0].onresult?.(speech("tv talking"));
+    await vi.advanceTimersByTimeAsync(2000);
+  }
+  expect(instances).toHaveLength(1);
+  for (let i = 0; i < 10; i++) {
+    instances[0].onresult?.(speech("tv talking"));
+    await vi.advanceTimersByTimeAsync(2000);
+  }
+  expect(instances).toHaveLength(2);
+});
+
+test("repeated no-speech errors always restart quickly", async () => {
+  listener.start();
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 10; i++) {
+    await vi.advanceTimersByTimeAsync(8000);
+    instances[i].onerror?.({ error: "no-speech" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(instances).toHaveLength(i + 2);
+  }
+});
+
+test("audio loss recovers without end", async () => {
+  listener.start();
+  await vi.advanceTimersByTimeAsync(0);
   instances[0].onaudioend?.();
   await vi.advanceTimersByTimeAsync(10000);
   expect(instances).toHaveLength(2);

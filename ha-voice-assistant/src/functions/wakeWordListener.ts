@@ -21,6 +21,7 @@ export class WakeWordListener {
   private watchdog: ReturnType<typeof setInterval> | undefined;
   private startedAt = 0;
   private lastActivityAt = 0;
+  private lastTextAt = 0;
   private audioEndedAt: number | undefined;
   private started = false;
   private speechActive = false;
@@ -79,12 +80,15 @@ export class WakeWordListener {
     const now = Date.now();
     const startTimedOut = !this.started && now - this.startedAt >= 10000;
     const audioStopped = this.audioEndedAt !== undefined && now - this.audioEndedAt >= 5000;
-    // Some engines stall without an end/error event. Renew long idle sessions
-    // (including after laptop sleep), avoiding speech that is in progress.
-    const idleRenewal = now - this.startedAt >= 5 * 60 * 1000 &&
-      now - this.lastActivityAt >= 10000 &&
-      (!this.speechActive || now - this.lastActivityAt >= 60000);
-    if (startTimedOut || audioStopped || idleRenewal) this.retry(0);
+    // Some engines stall while still reporting "listening" or even sound, so
+    // only recognized text proves health. Renew without it, and cap the age of
+    // every session. Speech in progress defers renewal only briefly.
+    const age = now - this.startedAt;
+    const textAge = now - this.lastTextAt;
+    const speaking = textAge < 3000 || (this.speechActive && now - this.lastActivityAt < 10000);
+    const noText = textAge >= 60000 && (!speaking || textAge >= 75000);
+    const maxAge = age >= 5 * 60 * 1000 && (!speaking || age >= 6 * 60 * 1000);
+    if (startTimedOut || audioStopped || noText || maxAge) this.retry(0);
   };
 
   private retry(delayMs?: number): void {
@@ -112,7 +116,7 @@ export class WakeWordListener {
       this.recognition = recognition;
       this.started = false;
       this.speechActive = false;
-      this.startedAt = this.lastActivityAt = Date.now();
+      this.startedAt = this.lastActivityAt = this.lastTextAt = Date.now();
       this.audioEndedAt = undefined;
       recognition.continuous = true;
       recognition.interimResults = true;
@@ -151,6 +155,7 @@ export class WakeWordListener {
         const transcripts: string[] = [];
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const result = event.results[i];
+          if (result[0].transcript.trim()) this.lastTextAt = Date.now();
           if (result.isFinal && i > lastFinalIndex) {
             lastFinalIndex = i;
             const text = result[0].transcript.trim();
@@ -174,9 +179,10 @@ export class WakeWordListener {
         } else if (event.error === "language-not-supported") {
           this.fail(`Speech recognition failed: ${event.error}. Try a browser that supports English speech recognition.`);
         } else {
-          // Network, capture, aborted and no-speech failures can recover. Use
-          // a new recognizer and bounded backoff instead of a hot restart loop.
-          this.retry();
+          // Network, capture and aborted failures can recover. Use a new
+          // recognizer and bounded backoff instead of a hot restart loop.
+          // Silence is normal, so no-speech never lengthens the backoff.
+          this.retry(event.error === "no-speech" ? 500 : undefined);
         }
       };
       recognition.start();
