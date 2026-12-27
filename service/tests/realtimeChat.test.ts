@@ -485,6 +485,8 @@ test("stale quiet packets are not replayed when a later reply starts", (t) => {
     { quiet: [audio(1, 100), audio(2, 8000)], wait: 100, start: [transcript, audio(5000, 8100)], expected: [2, 5000] },
     // A transcript can come first, before the gap to the first word is known.
     { quiet: [audio(1, 100), audio(2, 200)], wait: 100, start: [transcript, audio(5000, 5000)], expected: [5000] },
+    { quiet: [audio(1, 100), audio(2, 200)], wait: 100, start: [transcript, audio(3, 300), audio(5000, 5000)], expected: [5000] },
+    { quiet: [audio(1, 100), audio(2, 200)], wait: 100, start: [transcript, audio(3, 300), audio(5000, 400), audio(4, 500)], expected: [1, 2, 3, 5000, 4] },
     // Without timestamps, arrival age decides.
     { quiet: [audio(1), audio(2)], wait: 5000, start: [audio(5000)], expected: [5000] },
     { quiet: [audio(1), audio(2)], wait: 5000, start: [transcript, audio(5000)], expected: [5000] },

@@ -735,6 +735,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
   let userTranscriptTimer: NodeJS.Timeout | undefined;
   let latestUsage: unknown;
   let speechActive = false;
+  let audible = false; // A transcript can start a reply before its first sound.
   const leadingAudio: { at: number; packet: JsonRecord }[] = [];
   const announcedDelegations = new Set<string>();
   // Conversation context belongs to the connected browser, which restores its
@@ -837,8 +838,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
     delegations.submitText(text);
   });
   // The browser schedules audio by timestamp, so a packet from before a gap
-  // would delay the first word. Replay only the immediate onset, once the next
-  // packet's timestamp is known.
+  // would delay the first word. Replay only the immediate onset, once the first
+  // audible packet's timestamp is known.
   const replayOnset = (startMs: unknown) => {
     for (const { at, packet } of leadingAudio.splice(0)) {
       const gap = typeof startMs === "number" && typeof packet.startMs === "number" ? startMs - packet.startMs : 0;
@@ -853,6 +854,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
     speechTimer = setTimeout(() => {
       if (!current()) return;
       speechActive = false;
+      audible = false;
       speechTimer = undefined;
       sendClient({ type: "response_done", fullText: fullTranscript, followupExpected: pendingFollowUp });
       fullTranscript = "";
@@ -880,8 +882,11 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
         case "session.output_audio.delta": {
           const packet = { type: "audio_delta", audio: event.delta, startMs: event.start_ms, endMs: event.end_ms };
           // Keep pauses inside a reply, but never let silence start or extend one.
-          if (hasSpeech(String(event.delta || ""))) speechActivity();
-          if (speechActive) {
+          if (hasSpeech(String(event.delta || ""))) {
+            audible = true;
+            speechActivity();
+          }
+          if (audible) {
             replayOnset(event.start_ms);
             sendClient(packet);
           } else {
