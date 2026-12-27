@@ -129,7 +129,7 @@ The following limits apply to simulated batches. Recorded scheduling has its sep
 - Add at most one confirmation attempt for a scenario with a new failure or qualifying slowdown under the agreed alert rules.
 - Distinguish scheduled attempts from confirmation attempts in saved results and dashboard views.
 - Preserve the original scheduled outcome even when a confirmation attempt succeeds.
-- The registered suites have twelve TV, sixteen ScheduledTask and thirteen Realtime scenarios: forty-one scheduled attempts, plus at most forty-one confirmation attempts. The dashboard reports the selected suite size. No automatic model matrix or unbounded retries are introduced.
+- The registered suites have twelve TV, sixteen ScheduledTask and fourteen Realtime scenarios: forty-two scheduled attempts, plus at most forty-two confirmation attempts. The dashboard reports the selected suite size. No automatic model matrix or unbounded retries are introduced.
 
 ## Agreed cost policy
 
@@ -451,7 +451,7 @@ The twelve fixtures cover absolute-time announcements, relative time across the 
 
 ### Realtime Voice Agent suite
 
-The thirteen Realtime fixtures exercise routing to direct Home Assistant, ScheduledTaskAgent and TV capabilities, clarification and protected/bulk-action confirmation, multi-turn confirmation and paused-run control, conversation, fixture-backed web information (including honest daily-only forecast fallbacks) and scoped memory. Tool outputs represent accepted asynchronous jobs rather than completed device actions. The configured production reasoning deployment receives text, completed-turn history, fixture memory and shared production prompt/tool contracts. A fresh AI SDK session per turn mirrors production delegation. There is no microphone input, audio output or live effectful executor. GPT Live transport, delegation detection and specialized executor behavior are outside this scope. Text/tool quality must not be reported as speech or end-to-end audio quality.
+The fourteen Realtime fixtures exercise routing to direct Home Assistant, ScheduledTaskAgent and TV capabilities, clarification and protected/bulk-action confirmation, multi-turn confirmation and paused-run control, a follow-up to a failed job, conversation, fixture-backed web information (including honest daily-only forecast fallbacks) and scoped memory. Tool outputs represent accepted asynchronous jobs rather than completed device actions. The configured production reasoning deployment receives text, completed-turn history, fixture memory and shared production prompt/tool contracts. A fresh AI SDK session per turn mirrors production delegation. There is no microphone input, audio output or live effectful executor. GPT Live transport, delegation detection and specialized executor behavior are outside this scope. Text/tool quality must not be reported as speech or end-to-end audio quality.
 
 Only newly retained, terminal Realtime turn traces are discoverable. Earlier voice turns without lifecycle telemetry are not manufactured from partial conversation memory. Recorded traces retain their source model and partial-evidence status; regrading does not execute a new voice or device turn.
 

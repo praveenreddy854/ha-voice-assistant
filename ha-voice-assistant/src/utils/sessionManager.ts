@@ -14,6 +14,8 @@ class MessageHistoryManager {
   private readonly EXPIRY_TIME = 5 * 60 * 1000;
   private readonly STORAGE_KEY = 'voiceAssistantMessageHistory';
   private readonly MAX_MESSAGES = 10;
+  private readonly CONVERSATION_ID_KEY = 'voiceAssistantConversationId';
+  private conversationId?: string;
 
   private messageHistory: MessageHistory;
 
@@ -111,6 +113,28 @@ class MessageHistoryManager {
     return this.messageHistory.messages.map(({ role, content, timestamp }) => ({
       role, content, createdAt: timestamp,
     }));
+  }
+
+  // A random ID that lets the server match finished jobs to this browser's
+  // conversation after a reconnect. Stored apart from messages so a job that
+  // outlasts the history still matches.
+  getConversationId(): string {
+    if (this.conversationId) return this.conversationId;
+    try {
+      this.conversationId = localStorage.getItem(this.CONVERSATION_ID_KEY) ?? undefined;
+    } catch (error) {
+      console.error('Error loading conversation ID from storage:', error);
+    }
+    if (!this.conversationId) {
+      // crypto.randomUUID is unavailable on plain-HTTP home network addresses.
+      this.conversationId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      try {
+        localStorage.setItem(this.CONVERSATION_ID_KEY, this.conversationId);
+      } catch (error) {
+        console.error('Error saving conversation ID to storage:', error);
+      }
+    }
+    return this.conversationId;
   }
 
   clearHistory(): void {
