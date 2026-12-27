@@ -122,6 +122,7 @@ let listeningWindowInterval: ReturnType<typeof setInterval> | null = null;
 const SAMPLE_RATE = 24000;
 const LISTENING_WINDOW_MS = 30000;
 const REPLY_ONSET_MS = 1000;
+const RESULT_GRACE_MS = 2000;
 
 interface RealtimeVoiceTurnOptions {
   /** Once the warmup has finished and the first frame has been sent. */
@@ -172,6 +173,8 @@ function resolveCurrentTurn(): void {
   clearTimeout(replyTimer);
   clearTimeout(onsetTimer);
   onsetTimer = undefined;
+  // A new turn inherits a result already announced outside one.
+  if (!assistantSpeakingOutsideTurn) clearResult();
   onMicReady = undefined;
   clearListeningWindow();
   stopMicStreaming();
@@ -197,8 +200,47 @@ function releaseOutsideTurnSpeech(): void {
   globalOnAsyncAssistantSpeechEnd?.({ followupExpected: false });
 }
 
+// Finished work is announced before its result is spoken. Track that separately
+// from the reply in progress, which may be an earlier one.
+let replyOpen = false;
+let resultDue = false;
+let resultDueMidReply = false;
+let resultTimer: ReturnType<typeof setTimeout> | undefined;
+
+function expectResult(): void {
+  clearTimeout(resultTimer);
+  resultDue = true;
+  resultDueMidReply = replyOpen;
+}
+
+function clearResult(): void {
+  clearTimeout(resultTimer);
+  resultDue = false;
+}
+
+function noteReplyActivity(): void {
+  replyOpen = true;
+  clearTimeout(resultTimer);
+  assistantResponsePending = true;
+  responseActivityVersion++;
+}
+
+function closeReply(): void {
+  if (!replyOpen) return;
+  replyOpen = false;
+  if (!resultDue) return;
+  if (!resultDueMidReply) { clearResult(); return; }
+  // This reply began before the result was ready. It may have included the
+  // result, or the result may follow, so allow a short time for it to start.
+  resultDueMidReply = false;
+  resultTimer = setTimeout(() => {
+    clearResult();
+    resolveExpiredTurnWhenFinished();
+  }, RESULT_GRACE_MS);
+}
+
 function resolveExpiredTurnWhenFinished(): void {
-  if (currentMode === "voice" && listeningWindowExpired && onsetTimer === undefined && !assistantResponsePending &&
+  if (currentMode === "voice" && listeningWindowExpired && onsetTimer === undefined && !assistantResponsePending && !resultDue &&
       pendingAssistantWork.size === 0 && activeAgentJobs.size === 0) resolveCurrentTurn();
 }
 
@@ -431,8 +473,7 @@ function handleMessage(event: MessageEvent): void {
 
       case "audio_delta":
         if (msg.audio) {
-          assistantResponsePending = true;
-          responseActivityVersion++;
+          noteReplyActivity();
           const samples = pcm16Base64ToFloat32(msg.audio);
           if (!audioChunksInResponse) announcements.setBusy(true);
           playPcm16Chunk(samples, msg.startMs, msg.endMs);
@@ -440,8 +481,7 @@ function handleMessage(event: MessageEvent): void {
         break;
 
       case "transcript_delta":
-        assistantResponsePending = true;
-        responseActivityVersion++;
+        noteReplyActivity();
         // Mic stays open while the assistant speaks so the user can interrupt;
         // browser echoCancellation suppresses the assistant's own audio.
         currentOnTranscriptDelta?.(msg.text);
@@ -450,6 +490,7 @@ function handleMessage(event: MessageEvent): void {
       case "assistant_interrupted":
         console.log("[RealtimeChat] User interrupted assistant — stopping playback");
         stopAndResetAudioPlayback();
+        closeReply();
         assistantResponsePending = false;
         resolveExpiredTurnWhenFinished();
         prepareRealtimeAudioOutput();
@@ -459,6 +500,7 @@ function handleMessage(event: MessageEvent): void {
         break;
 
       case "response_done":
+        closeReply();
         finishResponse(msg.fullText || "", msg.followupExpected === true);
         break;
 
@@ -481,13 +523,11 @@ function handleMessage(event: MessageEvent): void {
 
       case "assistant_work_started":
         pendingAssistantWork.add(msg.delegationId ?? "text-request");
-        assistantResponsePending = true;
-        responseActivityVersion++; // An earlier reply still draining must not clear this.
         break;
 
       case "assistant_work_finished":
         pendingAssistantWork.delete(msg.delegationId ?? "text-request");
-        resolveExpiredTurnWhenFinished();
+        expectResult();
         break;
 
       case "user_transcript":
@@ -502,6 +542,7 @@ function handleMessage(event: MessageEvent): void {
         // queued locally. VAD must stop that tail too.
         if (playbackSources.size > 0) {
           stopAndResetAudioPlayback();
+          closeReply();
           assistantResponsePending = false;
           resolveExpiredTurnWhenFinished();
         }
@@ -518,8 +559,7 @@ function handleMessage(event: MessageEvent): void {
 
       case "async_job_finished":
         activeAgentJobs.delete(msg.domain ?? "agent");
-        assistantResponsePending = true;
-        responseActivityVersion++; // An earlier reply still draining must not clear this.
+        expectResult();
         currentOnAsyncJobFinished?.();
         if (currentMode !== "voice" || voiceTurnResolved) {
           assistantSpeakingOutsideTurn = true;
@@ -864,6 +904,8 @@ export function stopRealtimeChat(options: { closeAudioOutput?: boolean } = {}): 
 }
 
 function resetRealtimeSocket(): void {
+  replyOpen = false;
+  clearResult();
   if (activeConnectTimer) clearTimeout(activeConnectTimer);
   activeConnectTimer = null;
   activeSessionReady = false;

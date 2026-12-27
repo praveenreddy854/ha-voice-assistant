@@ -206,7 +206,8 @@ test("speech continues receiving audio after the 30-second mic window", async ({
   socket.send(JSON.stringify({ type: "response_done", fullText: "The story continued past the microphone limit" }));
   await page.clock.runFor(1000);
   await expect(page.getByText("The story continued past the microphone limit", { exact: true })).toBeVisible();
-  await page.clock.runFor(20);
+  // The story began before its work finished, so allow for a separate result.
+  await page.clock.runFor(2000);
   await expect(page.getByRole("button", { name: "Listening for wake word...", exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).testAudio.stoppedSources)).toBe(0);
 });

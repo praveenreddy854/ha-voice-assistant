@@ -850,3 +850,67 @@ for (const kind of ["delegated work", "an async job"]) test(`an earlier reply dr
   expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+// Each order ends with the work announced, then its result spoken as "Second".
+for (const kind of ["work", "job"] as const) for (const order of ["work starts first", "work finishes first"]) {
+  test(`an earlier reply completing around new results keeps the turn open: ${kind}, ${order}`, async () => {
+    const onDone = vi.fn();
+    const { turn } = await beginVoice(onDone);
+    let resolved = false;
+    void turn.then(() => { resolved = true; });
+    const start = () => receive(kind === "job" ? { type: "async_job_started", domain: "tv" } : { type: "assistant_work_started", delegationId: "next" });
+    const finish = () => receive(kind === "job" ? { type: "async_job_finished", domain: "tv", status: "completed" } : { type: "assistant_work_finished", delegationId: "next" });
+    // Late enough that the checks below run after the mic cutoff and its grace.
+    await vi.advanceTimersByTimeAsync(29500);
+    queueSpeech(1);
+    start();
+    if (order === "work finishes first") finish();
+    receive({ type: "response_done", fullText: "First" });
+    await vi.advanceTimersByTimeAsync(1950);
+    if (order === "work starts first") {
+      await vi.advanceTimersByTimeAsync(5000);
+      finish();
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    expect(onDone).toHaveBeenCalledExactlyOnceWith("First");
+    expect(resolved).toBe(false);
+    receive({ type: "transcript_delta", text: "Second" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(resolved).toBe(false);
+    receive({ type: "response_done", fullText: "Second" });
+    await vi.advanceTimersByTimeAsync(6000);
+    await turn;
+    expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+}
+
+test("a result spoken inside the reply already in progress releases the turn after a short grace", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "assistant_work_started", delegationId: "merged" });
+  await vi.advanceTimersByTimeAsync(31500);
+  receive({ type: "transcript_delta", text: "Checking." });
+  receive({ type: "assistant_work_finished", delegationId: "merged" });
+  receive({ type: "transcript_delta", text: " It is sunny." });
+  receive({ type: "response_done", fullText: "Checking. It is sunny." });
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(resolved).toBe(false);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(resolved).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a result announced mid-reply outside a turn still releases the turn that inherits it", async () => {
+  const { turn } = await beginVoice();
+  await vi.advanceTimersByTimeAsync(31001);
+  await turn;
+  receive({ type: "transcript_delta", text: "Earlier" });
+  receive({ type: "async_job_finished", status: "completed" });
+  receive({ type: "response_done", fullText: "Earlier and done" });
+  const next = chat.startRealtimeVoiceTurn();
+  await vi.advanceTimersByTimeAsync(31001);
+  await next;
+  expect(vi.getTimerCount()).toBe(0);
+});
