@@ -71,8 +71,8 @@ audio between replies and while muted, so silent packets never start or extend a
 reply; pauses inside one are still forwarded, along with about 0.3 seconds of
 quiet audio immediately before its first sound. After the microphone deadline, an
 idle turn waits one more second for such a reply before closing. Finished work
-keeps the turn open until its result is spoken, or for two seconds after a reply
-that was already in progress when the result became ready. This is a grouping heuristic, not an
+keeps the turn open until its result is spoken. While results remain, the next
+reply has two seconds to start after the previous one ends. This is a grouping heuristic, not an
 authoritative model or speech-completion event. The browser waits for buffered
 audio to drain before completing that response and ignores completion callbacks
 invalidated by a newer response, interruption, or Stop action.

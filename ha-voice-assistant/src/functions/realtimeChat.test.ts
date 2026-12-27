@@ -914,3 +914,40 @@ test("a result announced mid-reply outside a turn still releases the turn that i
   await next;
   expect(vi.getTimerCount()).toBe(0);
 });
+
+for (const [name, events] of Object.entries({
+  "two delegated results": [{ type: "assistant_work_finished", delegationId: "a" }, { type: "assistant_work_finished", delegationId: "b" }],
+  "a fast job finishing before its acknowledgment": [{ type: "async_job_finished", domain: "tv", status: "completed" }, { type: "assistant_work_finished", delegationId: "a" }],
+})) test(`the turn stays open until both replies are spoken for ${name}`, async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "assistant_work_started", delegationId: "a" });
+  if (name.startsWith("two")) receive({ type: "assistant_work_started", delegationId: "b" });
+  await vi.advanceTimersByTimeAsync(32000);
+  for (const event of events) receive(event);
+  for (const text of ["On it.", "Done."]) {
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(resolved).toBe(false);
+    receive({ type: "transcript_delta", text });
+    receive({ type: "response_done", fullText: text });
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["On it."], ["Done."]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a quiet duplicate completion does not wait for speech", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "assistant_work_started", delegationId: "a" });
+  await vi.advanceTimersByTimeAsync(32000);
+  expect(resolved).toBe(false);
+  receive({ type: "assistant_work_finished", delegationId: "a", quiet: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolved).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});

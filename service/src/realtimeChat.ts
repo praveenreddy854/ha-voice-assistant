@@ -705,7 +705,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
     onIdle: closeIfIdle,
     reply: (content, id, quiet) => {
       append(content, id, quiet);
-      if (current()) sendClient({ type: "assistant_work_finished", delegationId: id });
+      if (current()) sendClient({ type: "assistant_work_finished", delegationId: id, quiet: quiet === true });
       const scope = scopes.get(id);
       if (scope) {
         scope.pending = false;

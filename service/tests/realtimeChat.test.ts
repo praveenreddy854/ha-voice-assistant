@@ -499,3 +499,17 @@ test("stale quiet packets are not replayed when a later reply starts", (t) => {
     cleanup(fixture);
   }
 });
+
+test("duplicate delegations for one utterance are marked quiet", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fixture = proxyFixture();
+  fixture.azure.receive({ type: "session.input_transcript.delta", delta: "Turn on the lights" });
+  for (const id of ["d1", "d2"]) fixture.azure.receive({ type: "session.delegation.created", delegation: { id, target: "client" } });
+  t.mock.timers.tick(800);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(fixture.client.sent.filter((event) => event.type === "assistant_work_finished"), [
+    { type: "assistant_work_finished", delegationId: "d1", quiet: false },
+    { type: "assistant_work_finished", delegationId: "d2", quiet: true },
+  ]);
+  cleanup(fixture);
+});
