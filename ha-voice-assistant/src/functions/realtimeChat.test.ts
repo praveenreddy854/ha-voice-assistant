@@ -197,7 +197,7 @@ function receive(message: Record<string, unknown>) {
 }
 
 async function beginVoice(onDone = vi.fn(), initialText?: string) {
-  const turn = chat.startRealtimeVoiceTurn(undefined, onDone, undefined, undefined, undefined, undefined, { initialText });
+  const turn = chat.startRealtimeVoiceTurn(undefined, onDone, undefined, undefined, undefined, { initialText });
   await vi.advanceTimersByTimeAsync(0);
   FakeWebSocket.instances[0].ready();
   await vi.advanceTimersByTimeAsync(0);
@@ -213,7 +213,7 @@ test("a text exchange is restored before the next wake-word command on a new con
   await first;
   chat.stopRealtimeChat();
 
-  const next = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined, undefined, { initialText: "Turn it off" });
+  const next = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined, { initialText: "Turn it off" });
   await vi.advanceTimersByTimeAsync(0);
   const socket = FakeWebSocket.instances[1];
   socket.ready();
@@ -437,7 +437,7 @@ test("the ready cue waits for a dispatched frame, then an ended track recovers w
   const stream = makeStream();
   getUserMedia.mockResolvedValueOnce(stream);
   const onMicReady = vi.fn();
-  const turn = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined, undefined,
+  const turn = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined,
     { onMicReady, initialText: "lights on" });
   await vi.advanceTimersByTimeAsync(0);
   const socket = FakeWebSocket.instances[0];
@@ -1040,5 +1040,36 @@ test("a new turn stops waiting for job signals, which an open mic suspends", asy
   void chat.startRealtimeVoiceTurn();
   await vi.advanceTimersByTimeAsync(20000);
   expect(socket.onmessage).not.toBeNull();
+  expect(FakeWebSocket.instances).toHaveLength(1);
+});
+
+test("a wake pause names the newest running job and stops tracking it once acknowledged", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  const socket = FakeWebSocket.instances[0];
+  const pauses = () => socket.send.mock.calls.map(([raw]) => JSON.parse(raw as string)).filter(({ type }) => type === "pause_active_agent");
+  receive({ type: "async_job_started", domain: "home_assistant", jobId: "ha-job" });
+  receive({ type: "async_job_started", domain: "tv", jobId: "tv-job" });
+  chat.pauseActiveAgentRun();
+  receive({ type: "agent_run_paused", domain: "tv", jobId: "tv-job" });
+  chat.pauseActiveAgentRun();
+  expect(pauses()).toEqual([
+    { type: "pause_active_agent", domain: "tv", jobId: "tv-job" },
+    { type: "pause_active_agent", domain: "home_assistant", jobId: "ha-job" },
+  ]);
+  await vi.advanceTimersByTimeAsync(32000);
+  expect(resolved).toBe(false);
+  receive({ type: "agent_run_paused", domain: "home_assistant", jobId: "ha-job" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolved).toBe(true);
+});
+
+test("a wake after a silent connection was dropped pauses nothing", async () => {
+  await handOffRunningJob();
+  await vi.advanceTimersByTimeAsync(15000);
+  chat.pauseActiveAgentRun();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(chat.hasPendingAgentJob()).toBe(false);
   expect(FakeWebSocket.instances).toHaveLength(1);
 });

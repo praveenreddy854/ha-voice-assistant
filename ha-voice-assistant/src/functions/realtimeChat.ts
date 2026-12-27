@@ -42,8 +42,7 @@ let currentOnTranscriptDelta: ((delta: string) => void) | undefined;
 let currentOnDone: ((fullText: string) => void) | undefined;
 let currentOnError: ((error: string) => void) | undefined;
 let currentOnUserTranscript: ((text: string) => void) | undefined;
-let currentOnAsyncJobStarted: ((domain: string) => void) | undefined;
-let currentOnAsyncJobFinished: ((domain: string) => void) | undefined;
+let currentOnAsyncJobStarted: (() => void) | undefined;
 let currentOnListeningWindowChange:
   | ((remainingSeconds: number | null) => void)
   | undefined;
@@ -113,7 +112,8 @@ let listeningWindowExpired = false;
 let assistantResponsePending = false;
 let responseActivityVersion = 0;
 const pendingAssistantWork = new Set<string>();
-const activeAgentJobs = new Set<string>();
+// Jobs still running for this connection, by domain, newest last.
+const activeAgentJobs = new Map<string, string | undefined>();
 let jobSignalAt = -Infinity;
 let jobSignalTimer: ReturnType<typeof setTimeout> | undefined;
 let audioChunksInResponse = 0;
@@ -576,14 +576,14 @@ function handleMessage(event: MessageEvent): void {
         break;
 
       case "async_job_started":
-        activeAgentJobs.add(msg.domain ?? "agent");
-        currentOnAsyncJobStarted?.(msg.domain ?? "agent");
+        activeAgentJobs.delete(msg.domain ?? "agent");
+        activeAgentJobs.set(msg.domain ?? "agent", msg.jobId);
+        currentOnAsyncJobStarted?.();
         break;
 
       case "async_job_finished":
         activeAgentJobs.delete(msg.domain ?? "agent");
         expectResult();
-        currentOnAsyncJobFinished?.(msg.domain ?? "agent");
         if (currentMode !== "voice" || voiceTurnResolved) {
           assistantSpeakingOutsideTurn = true;
           assistantSpeakingOutsideTurnFollowup = false;
@@ -606,7 +606,6 @@ function handleMessage(event: MessageEvent): void {
       // Stopped or replaced from elsewhere, so nothing will be spoken for it.
       case "async_job_dropped":
         activeAgentJobs.delete(msg.domain ?? "agent");
-        currentOnAsyncJobFinished?.(msg.domain ?? "agent");
         resolveExpiredTurnWhenFinished();
         break;
 
@@ -623,6 +622,8 @@ function handleMessage(event: MessageEvent): void {
           "[RealtimeChat] Active agent run paused",
           msg.jobId ?? null
         );
+        activeAgentJobs.delete(msg.domain ?? "agent");
+        resolveExpiredTurnWhenFinished();
         if (currentMode === "voice" && !voiceTurnResolved) {
           void ensureMicStreamingForFollowUp();
         }
@@ -638,6 +639,7 @@ function handleMessage(event: MessageEvent): void {
           msg.cancelledTvJobId ?? null
         );
         stopAndResetAudioPlayback();
+        activeAgentJobs.clear();
         globalOnCommandCancelled?.({
           tvJobId: msg.cancelledTvJobId ?? null,
         });
@@ -688,9 +690,10 @@ export function prepareRealtimeAudioOutput(): void {
 }
 
 /** Pause the active server-owned specialist run before collecting a new turn. */
-export async function pauseActiveAgentRun(): Promise<void> {
-  const ws = await connectRealtime();
-  ws.send(JSON.stringify({ type: "pause_active_agent" }));
+/** Pause the newest job still running for this connection, if any. */
+export function pauseActiveAgentRun(): void {
+  const newest = [...activeAgentJobs].at(-1);
+  if (newest) sendJson({ type: "pause_active_agent", domain: newest[0], jobId: newest[1] });
 }
 
 function isWsOpen(): boolean {
@@ -916,7 +919,7 @@ function stopMicStreaming(keepBackendInput = false): void {
   }
 }
 
-/** Whether a job announced on the current connection has yet to report. */
+/** Whether a job on the current connection is still running. */
 export function hasPendingAgentJob(): boolean {
   return activeAgentJobs.size > 0;
 }
@@ -1023,8 +1026,7 @@ export async function startRealtimeVoiceTurn(
   onDone?: (fullText: string) => void,
   onError?: (error: string) => void,
   onUserTranscript?: (text: string) => void,
-  onAsyncJobStarted?: (domain: string) => void,
-  onAsyncJobFinished?: (domain: string) => void,
+  onAsyncJobStarted?: () => void,
   options: RealtimeVoiceTurnOptions = {}
 ): Promise<void> {
   // A new wake phrase also interrupts audio left after the previous mic window.
@@ -1043,7 +1045,6 @@ export async function startRealtimeVoiceTurn(
   currentOnError = onError;
   currentOnUserTranscript = onUserTranscript;
   currentOnAsyncJobStarted = onAsyncJobStarted;
-  currentOnAsyncJobFinished = onAsyncJobFinished;
   currentOnListeningWindowChange = options.onListeningWindowChange;
   announcements.setBusy(true);
   assistantSpeakingOutsideTurn = false;

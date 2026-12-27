@@ -33,7 +33,6 @@ function App() {
   const [showTeachingUI, setShowTeachingUI] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>("main");
   const isListeningForWakeWord = useRef(false);
-  const runningJobs = useRef(new Set<string>());
 
   const assistantEnabled = useRef(false);
   const assistantLifecycle = useRef(0);
@@ -163,12 +162,8 @@ function App() {
             text: userTranscript,
           });
         },
-        (domain) => {
+        () => {
           asyncJobStarted = true;
-          runningJobs.current.add(domain);
-        },
-        (domain) => {
-          runningJobs.current.delete(domain);
         },
         {
           onMicReady: () => {
@@ -243,11 +238,8 @@ function App() {
   );
 
   useEffect(() => {
-    setAsyncJobEventHandler((event) => {
+    setAsyncJobEventHandler(() => {
       if (!assistantEnabled.current) return;
-      if (event.kind !== "needs_input") {
-        runningJobs.current.delete(event.domain ?? "agent");
-      }
       // Async replies need a command microphone during speech as well. The
       // voice-turn handoff stops browser recognition before opening that mic.
       enterVoiceTurn(undefined, false);
@@ -262,14 +254,12 @@ function App() {
       }
     });
     setCommandCancelledHandler(({ tvJobId }) => {
-      runningJobs.current.clear();
       const note = tvJobId
         ? "Cancelled the active TV command. Listening for wake word."
         : "Cancelled. Listening for wake word.";
       setMessages((prev) => [...prev, { sender: "assistant", text: note }]);
     });
     setAgentRunPausedHandler(({ domain }) => {
-      runningJobs.current.delete(domain ?? "agent");
       setMessages((prev) => [
         ...prev,
         {
@@ -304,20 +294,11 @@ function App() {
         const version = ++voiceTurnVersion.current;
         const trailing = wakeMatch[1]?.trim() ?? "";
         handleRecognizedText({ sender: "user", text: finalTranscript });
-        const pauseRequest = runningJobs.current.size > 0
-          ? pauseActiveAgentRun().catch((error) => {
-              const message =
-                error instanceof Error ? error.message : String(error);
-              handleRecognizedText({
-                sender: "assistant",
-                text: `Unable to pause the active command: ${message}`,
-              });
-            })
-          : Promise.resolve();
+        pauseActiveAgentRun();
         isListeningForWakeWord.current = false;
         setIsWakeWordMode(false);
 
-        Promise.all([stopWakeListener(), pauseRequest]).then(() => {
+        stopWakeListener().then(() => {
           if (!assistantEnabled.current || lifecycle !== assistantLifecycle.current || version !== voiceTurnVersion.current) return;
           if (trailing) {
             // Open the command mic before sending the captured text so the

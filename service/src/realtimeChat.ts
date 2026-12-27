@@ -226,9 +226,17 @@ function compactMemoryPayload(memory: {
 // the job ID before treating the active run as a voice job.
 interface VoiceJob { jobId?: string; delivery?: VoiceDelivery }
 const voiceJobs = new Map<ActiveRunDomain, VoiceJob>();
+// The job a wake phrase just paused. The follow-up is about it, even if another
+// domain has a newer run.
+let pausedJob: { domain: ActiveRunDomain; jobId: string } | undefined;
+function followUpRun() {
+  const run = pausedJob && getActiveRun(pausedJob.domain);
+  return run?.id === pausedJob?.jobId && run?.status === "paused" ? run : getActiveRun();
+}
 function trackVoiceJob(domain: ActiveRunDomain) {
   const job: VoiceJob = { delivery: voiceDelivery.getStore() };
   voiceJobs.set(domain, job);
+  pausedJob = undefined;
   const notify = (payload: JsonRecord) => {
     if (job.delivery) job.delivery.client(payload);
     else sendClient(payload);
@@ -397,7 +405,7 @@ function controlActiveRun(
           : "Unsupported active-run action.",
     });
   }
-  const activeRun = getActiveRun(requiredDomain);
+  const activeRun = requiredDomain ? getActiveRun(requiredDomain) : followUpRun();
   const runDescription = requiredDomain === "tv" ? "TV job" : "active run";
 
   if (!activeRun) {
@@ -429,7 +437,7 @@ function controlActiveRun(
   }
 
   if (action === "continue") {
-    const resumed = resumeActiveRun(requiredDomain);
+    const resumed = resumeActiveRun(activeRun.domain);
     if (!resumed) {
       return JSON.stringify({
         success: false,
@@ -457,7 +465,7 @@ function controlActiveRun(
   }
 
   if (action === "stop") {
-    const stopped = cancelActiveRun(requiredDomain);
+    const stopped = cancelActiveRun(activeRun.domain);
     if (!stopped) {
       return JSON.stringify({
         success: false,
@@ -759,7 +767,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
           else append(content, request.delegationId);
         },
       };
-      const activeRun = getActiveRun();
+      const activeRun = followUpRun();
       const runtime = buildRealtimeTurnInstructions({ activeRun });
       return voiceDelivery.run(delivery, () => runLiveVoiceAgent(request, `${REALTIME_INSTRUCTIONS}\n${runtime}`, REALTIME_TOOLS as LiveVoiceTool[], executeRealtimeTool));
     },
@@ -948,8 +956,15 @@ export function setupRealtimeChatProxy(server: http.Server): void {
         } else if (msg.type === "user_text" && msg.text) {
           azureWs.emit("user_text", String(msg.text));
         } else if (msg.type === "pause_active_agent") {
-          const run = pauseActiveRun();
+          // Pause only the exact job this session is still waiting on.
+          const domain = msg.domain as ActiveRunDomain;
+          const job = voiceJobs.get(domain);
+          const active = getActiveRun(domain);
+          const owned = job?.delivery?.session === azureWs && job?.jobId === msg.jobId &&
+            active?.id === msg.jobId && active?.status === "running";
+          const run = owned ? pauseActiveRun(domain) : undefined;
           if (run) {
+            pausedJob = { domain: run.domain, jobId: run.id };
             sendClient({ type: "agent_run_paused", domain: run.domain, jobId: run.id });
             appendLiveContext("session.thinking.append", `The user paused ${run.domain} job ${run.id}. Wait for their follow-up decision.`);
           }

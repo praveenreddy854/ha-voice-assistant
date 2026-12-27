@@ -705,3 +705,51 @@ test("a resumed job finishing keeps another job's signals on the current browser
   next.client.emit("close");
   next.azure.emit("close");
 });
+
+test("a wake pause and its follow-up apply to the job named, not the newest run", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const runs: Message = {};
+  const resumed: string[] = [];
+  const instructions: string[] = [];
+  const fixture = proxyFixture(async (request, prompt, _tools, execute) => {
+    instructions.push(prompt);
+    if (request.command === "continue") await execute("control_active_run", { action: "continue" });
+    else {
+      await execute("execute_home_assistant_command", { command: "Turn on the lamp" });
+      await execute("start_tv_agent", { prompt: "Open Netflix" });
+      runs.tv = { id: "tv-job", domain: "tv", prompt: "Open Netflix", status: "paused" };
+    }
+    return "On it.";
+  }, {
+    getActiveRun: (domain = "tv") => runs[domain], // The newest run is the paused TV job.
+    startActiveRun: () => { runs.home_assistant = { id: "ha-job", domain: "home_assistant", prompt: "Turn on the lamp", status: "running" }; return { jobId: "ha-job" }; },
+    pauseActiveRun: (domain = "tv") => { runs[domain].status = "paused"; return runs[domain]; },
+    resumeActiveRun: (domain = "tv") => { resumed.push(domain); runs[domain].status = "running"; return runs[domain]; },
+  });
+  const { client } = fixture;
+  const say = async (text: string) => {
+    client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const paused = () => client.sent.filter((event) => event.type === "agent_run_paused");
+  await say("Turn on the lamp and open Netflix");
+  client.receive({ type: "pause_active_agent", domain: "home_assistant", jobId: "other-job" });
+  client.receive({ type: "pause_active_agent", domain: "tv", jobId: "tv-job" }); // Already paused.
+  assert.deepEqual(paused(), []);
+  client.receive({ type: "pause_active_agent", domain: "home_assistant", jobId: "ha-job" });
+  assert.deepEqual(paused(), [{ type: "agent_run_paused", domain: "home_assistant", jobId: "ha-job" }]);
+  await say("continue");
+  assert.match(instructions[1], /job ha-job is PAUSED/);
+  assert.deepEqual(resumed, ["home_assistant"]);
+  assert.equal(runs.tv.status, "paused");
+  cleanup(fixture);
+});
+
+test("a session cannot pause a job that reports elsewhere", () => {
+  const run = { id: "shortcut-job", domain: "tv", status: "running" };
+  const fixture = proxyFixture(undefined, { getActiveRun: () => run, pauseActiveRun: () => { run.status = "paused"; return run; } });
+  fixture.client.receive({ type: "pause_active_agent", domain: "tv", jobId: "shortcut-job" });
+  assert.equal(run.status, "running");
+  cleanup(fixture);
+});
