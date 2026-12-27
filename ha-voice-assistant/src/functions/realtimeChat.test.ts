@@ -1009,3 +1009,36 @@ for (const alive of [true, false]) test(`a job quiet for 90 seconds ${alive ? "k
   } else expect(socket.onmessage).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+async function handOffRunningJob() {
+  const { turn } = await beginVoice();
+  receive({ type: "async_job_started", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(30000);
+  for (let i = 0; i < 18; i++) {
+    receive({ type: "async_job_running" });
+    await vi.advanceTimersByTimeAsync(5000);
+  }
+  await turn;
+  return FakeWebSocket.instances[0];
+}
+
+test("a connection that goes silent after a job is handed off is replaced on the next turn", async () => {
+  const socket = await handOffRunningJob();
+  receive({ type: "async_job_running" });
+  await vi.advanceTimersByTimeAsync(14999);
+  expect(socket.onmessage).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(socket.onmessage).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  void chat.startRealtimeVoiceTurn();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(FakeWebSocket.instances).toHaveLength(2);
+});
+
+test("a new turn stops waiting for job signals, which an open mic suspends", async () => {
+  const socket = await handOffRunningJob();
+  void chat.startRealtimeVoiceTurn();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(socket.onmessage).not.toBeNull();
+  expect(FakeWebSocket.instances).toHaveLength(1);
+});

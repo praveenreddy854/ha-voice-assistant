@@ -33,7 +33,7 @@ function App() {
   const [showTeachingUI, setShowTeachingUI] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>("main");
   const isListeningForWakeWord = useRef(false);
-  const hasActiveAgentRun = useRef(false);
+  const runningJobs = useRef(new Set<string>());
 
   const assistantEnabled = useRef(false);
   const assistantLifecycle = useRef(0);
@@ -163,12 +163,12 @@ function App() {
             text: userTranscript,
           });
         },
-        () => {
+        (domain) => {
           asyncJobStarted = true;
-          hasActiveAgentRun.current = true;
+          runningJobs.current.add(domain);
         },
-        () => {
-          hasActiveAgentRun.current = false;
+        (domain) => {
+          runningJobs.current.delete(domain);
         },
         {
           onMicReady: () => {
@@ -246,7 +246,7 @@ function App() {
     setAsyncJobEventHandler((event) => {
       if (!assistantEnabled.current) return;
       if (event.kind !== "needs_input") {
-        hasActiveAgentRun.current = false;
+        runningJobs.current.delete(event.domain ?? "agent");
       }
       // Async replies need a command microphone during speech as well. The
       // voice-turn handoff stops browser recognition before opening that mic.
@@ -262,14 +262,14 @@ function App() {
       }
     });
     setCommandCancelledHandler(({ tvJobId }) => {
-      hasActiveAgentRun.current = false;
+      runningJobs.current.clear();
       const note = tvJobId
         ? "Cancelled the active TV command. Listening for wake word."
         : "Cancelled. Listening for wake word.";
       setMessages((prev) => [...prev, { sender: "assistant", text: note }]);
     });
     setAgentRunPausedHandler(({ domain }) => {
-      hasActiveAgentRun.current = false;
+      runningJobs.current.delete(domain ?? "agent");
       setMessages((prev) => [
         ...prev,
         {
@@ -304,7 +304,7 @@ function App() {
         const version = ++voiceTurnVersion.current;
         const trailing = wakeMatch[1]?.trim() ?? "";
         handleRecognizedText({ sender: "user", text: finalTranscript });
-        const pauseRequest = hasActiveAgentRun.current
+        const pauseRequest = runningJobs.current.size > 0
           ? pauseActiveAgentRun().catch((error) => {
               const message =
                 error instanceof Error ? error.message : String(error);

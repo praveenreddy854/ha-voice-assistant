@@ -85,7 +85,7 @@ test("a bare wake waits for real input, then a failed capture rearms wake recogn
 });
 
 test("a second long job can still report after the first job's follow-up turn ends", async () => {
-  const { unmount, processor, sockets, wakeUp } = await startAssistant(vi.fn(async () => microphone().stream));
+  const { unmount, send, processor, sockets, wakeUp } = await startAssistant(vi.fn(async () => microphone().stream));
   const receive = (message: Record<string, unknown>) => sockets[0].onmessage?.({ data: JSON.stringify(message) });
   const runQuietly = async (seconds: number) => {
     for (let i = 0; i < seconds; i++) await act(async () => {
@@ -112,6 +112,10 @@ test("a second long job can still report after the first job's follow-up turn en
   await runQuietly(125);
   expect(screen.getByText("Listening for wake word...")).toBeVisible();
   expect(sockets[0].close).not.toHaveBeenCalled();
+  // The first job finishing must not stop a wake phrase pausing the second.
+  await wakeUp();
+  expect(send.mock.calls.filter(([raw]) => JSON.parse(raw).type === "pause_active_agent")).toHaveLength(1);
+  await runQuietly(125);
   await act(async () => { receive({ type: "async_job_finished", domain: "home_assistant", status: "completed" }); });
   await runQuietly(2);
   expect(screen.getByText(/Listening for commands/)).toBeVisible();
