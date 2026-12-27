@@ -501,6 +501,11 @@ Job records retain individual worker attempts, including failures before any
 scenario produces a run summary. Inspect these jobs when a suite has no recent
 results; passing suites do not establish coverage for a failed worker.
 
+An incomplete batch raises only `<agent>:incomplete`. `<agent>:worker-failure`
+covers failures without a batch alert, such as a crash before the batch starts.
+The agent's next completed batch, scheduled or on demand, resolves both. Judge
+calibration resolves neither because it does not run a batch.
+
 
 ### Storage outage diagnostics
 

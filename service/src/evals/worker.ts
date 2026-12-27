@@ -80,7 +80,7 @@ export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<
     job.status = "completed";
   } catch (error) {
     job.status = "failed"; job.error = error instanceof Error ? error.message : String(error);
-    await store.alert({ id: randomUUID(), agentId: job.agentId || "tv", key: `${job.agentId || "tv"}:worker-failure`, batchId: job.batchId || job.id, kind: "incomplete", createdAt: new Date().toISOString(), message: job.error, runIds: [] });
+    await store.alertWorkerFailure(job, job.error, new Date().toISOString());
     throw error;
   } finally {
     try {
