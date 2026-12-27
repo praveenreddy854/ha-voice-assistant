@@ -121,7 +121,10 @@ export class EvalRunner {
     batch.finishedAt = new Date().toISOString(); await this.store.write("batches", batch);
     if (batch.status === "incomplete") await this.store.alert({ id: randomUUID(), agentId: batch.agentId, key: `${batch.agentId}:incomplete`, batchId: batch.id, createdAt: batch.finishedAt,
       kind: "incomplete", message: batch.error || "One or more eval runs could not finish execution or grading.", runIds: batch.runIds });
-    else await this.store.resolveAlert(`${batch.agentId}:incomplete`);
+    else {
+      await this.store.resolveAlert(`${batch.agentId}:incomplete`);
+      await this.store.resolveAlert(`${batch.agentId}:worker-failure`);
+    }
     return batch;
   }
 }
