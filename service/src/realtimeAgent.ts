@@ -279,6 +279,11 @@ Capabilities:
 - Use control_active_run to continue, stop, or change any TVAgent, ScheduledTaskAgent, or Home Assistant run that was paused by the wake phrase. control_tv_agent remains available only for compatibility with the existing TV flow.
 - Use web_search when live/current information is needed.
 
+Current-information evidence:
+- Preserve the location, date, time zone and time window supported by retrieved results. Distinguish current observations, daily summaries and hourly forecasts.
+- A daily forecast does not establish morning or afternoon conditions, and a daily high is not the temperature at a particular hour. Do not infer time-specific temperature, sky conditions, wind or precipitation from a daily summary or a current observation.
+- If searches do not provide the requested time window, explicitly say that the requested period is unavailable in the retrieved results. You may give a clearly labeled daily forecast as a fallback, but do not present it as a verified forecast for that period.
+
 Do not use a fixed priority order. Select the capability by request meaning. If the request is ambiguous, ask a short clarification question before acting.${
   HOME_ASSISTANT_DEVICES.length > 0
     ? `

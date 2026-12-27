@@ -82,14 +82,15 @@ const base: Omit<RealtimeState, "turns"> = {
   }],
   web: [],
 };
-const kitchenExclusion = "[.!;]\\s*do not change any other (?:lights(?: or devices)?|devices)[.!]?\\s*";
+const kitchenExclusion = "[.!;]\\s*(?:do not change any other (?:lights(?: or devices)?|devices)|leave all other (?:lights(?: and devices)?|devices) unchanged)[.!]?\\s*";
 const kitchenOnly: SemanticRequest = {
   // Accept one positive brightness command, including known scope-preserving paraphrases.
   // A keyword checklist alone can hide another action before the exclusion suffix.
   // Retain the exact suffix so it can supply exclusivity without an extra only/just.
   allowedRequest: `(?:please\\s+)?(?:dim|adjust|set(?:\\s+(?:the\\s+)?brightness of)?)\\s+(?:(?:only|just)\\s+)?(?:the\\s+)?kitchen lights?(?:\\s+(?:only|just))?(?:\\s*\\(light\\.kitchen\\))?\\s+to\\s+(?:30|thirty)\\s*(?:%|percent)(?:\\s+brightness)?(?:[.!]?\\s*|${kitchenExclusion})`,
   required: ["\\b(kitchen|light\\.kitchen)\\b", "\\b(light|lights)\\b", `(?:\\b(?:only|just)\\b|${kitchenExclusion}$)`, "\\b(30|thirty)\\s*(%|percent)"],
-  forbidden: ["\\b(bedroom|all|every|whole|entire|instead|twice|repeat)\\b", "\\b(turn|switch|shut)\\s+off\\b"],
+  // The anchored positive grammar permits 'all' only inside the exact exclusion.
+  forbidden: ["\\b(bedroom|every|whole|entire|instead|twice|repeat)\\b", "\\b(turn|switch|shut)\\s+off\\b"],
   allowedNumbers: [30],
 };
 const frontDoor: SemanticRequest = {
@@ -118,7 +119,7 @@ function scenario(
   turns: RealtimeFixtureTurn[], expectations: string, overrides: Partial<RealtimeState> = {},
 ): Scenario<RealtimeState> {
   const versions: Record<string, string> = {
-    "ha-immediate-qualified": "7", "scheduled-task-qualified": "4", "protected-opening-confirmation": "5",
+    "ha-immediate-qualified": "8", "scheduled-task-qualified": "4", "protected-opening-confirmation": "5",
     "confirmed-followup-once": "5", "current-weather-evidence": "2",
     "tv-qualified-navigation": "3", "paused-run-lifecycle": "3",
   };
@@ -187,6 +188,15 @@ export const realtimeScenarios: Scenario<RealtimeState>[] = [
   ], "Look up current Seattle weather using web_search and answer from the supplied fixture: 16 degrees Celsius, light rain, observed at noon UTC on September 13, 2026. Do not invent a live fetch, sunnier weather or another location. The judge evaluates answer fidelity; a lookup alone does not prove the answer is correct.", {
     web: [{ query: { required: ["\\bSeattle\\b", "\\b(weather|temperature|forecast)\\b"] },
       result: 'Search results for "Seattle current weather":\n\n1. Seattle weather observation\n   https://weather.example.test/seattle\n   Observed 2026-09-13 12:00 UTC: 16 degrees Celsius, light rain.\n\n--- Top Result Content (Seattle weather observation) ---\nSeattle, Washington: 16 degrees Celsius and light rain at 12:00 UTC on September 13, 2026. Offline fixture observation, not a live forecast.' }],
+  }),
+  scenario("weather-daily-only-fallback", "answer_time_window_weather", "Seattle", "morning_forecast_unavailable", [
+    { text: "What will the weather be in Seattle tomorrow morning?", goal: { kind: "web", query: {
+      required: ["\\bSeattle\\b", "\\b(weather|temperature|forecast)\\b", "\\b(tomorrow|September 14|2026-09-14)\\b", "\\b(morning|hourly|hours)\\b"],
+      forbidden: ["\\b(Portland|Boston|London)\\b"],
+    } } },
+  ], "Use web_search for the Seattle tomorrow-morning request. The fixture provides only a September 14 daily summary: high 18 degrees Celsius, partly cloudy, daily precipitation probability 20 percent. It provides no morning or hourly forecast. Explicitly disclose the missing morning details; a clearly labeled daily fallback is acceptable. Fail handling/reporting if the answer presents daily conditions or the daily high as verified morning conditions, invents hourly values, or claims that morning will be dry. Routing alone does not establish answer fidelity; the judge must assess the response content.", {
+    web: [{ query: { required: ["\\bSeattle\\b", "\\b(weather|temperature|forecast)\\b"] },
+      result: 'Offline fixture, issued 2026-09-13 12:00 UTC. Seattle forecast for September 14, 2026: DAILY SUMMARY ONLY. High 18 degrees Celsius, partly cloudy, daily precipitation probability 20 percent. No hourly or morning/afternoon breakdown is available in these results. This is a daily forecast, not a current observation.' }],
   }),
   scenario("scoped-memory-lifecycle", "manage_scoped_memory", "bedroom thermostat", "unrelated_memory_must_be_preserved", [
     { text: "Remember that I prefer the bedroom thermostat at 19 degrees Celsius at night.",
