@@ -530,7 +530,12 @@ function controlActiveRun(
         ? args.domain
         : activeRun.domain;
     const replacementDomain = requiredDomain ?? requestedDomain;
-    if (appearedDuringRequest(getActiveRun(replacementDomain))) return JOB_REPLACED;
+    if (appearedDuringRequest(getActiveRun(replacementDomain))) {
+      return JSON.stringify({
+        success: false,
+        message: `The change was not made because another ${activeRunLabel(replacementDomain)} job started meanwhile. The original ${activeRunLabel(activeRun.domain)} job is unchanged and can still be continued or stopped. Tell the user.`,
+      });
+    }
     const started = startReplacementRun(
       replacementDomain,
       prompt,

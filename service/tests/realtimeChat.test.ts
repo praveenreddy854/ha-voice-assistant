@@ -859,6 +859,10 @@ test("a redirect leaves alone a job that appeared in the destination mid-request
     t.mock.timers.tick(800);
     await new Promise((resolve) => setImmediate(resolve));
     if (text === "redirect") assert.deepEqual([results[0].success, cancelled, fixture.getTvCallbacks()], [false, [], {}]);
+    if (text === "redirect") {
+      assert.match(results[0].message, /original Home Assistant action job is unchanged/);
+      assert.doesNotMatch(results[0].message, /no longer active/);
+    }
   }
   // The second request began with that job in place, so it may replace it.
   assert.equal(results[1].success, true);
