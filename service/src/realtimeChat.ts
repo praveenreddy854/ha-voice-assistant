@@ -256,7 +256,7 @@ function appearedDuringRequest(run: ActiveRunSnapshot | null): boolean {
 function trackVoiceJob(domain: ActiveRunDomain) {
   const job: VoiceJob = { delivery: voiceDelivery.getStore() };
   voiceJobs.set(domain, job);
-  pausedJob = undefined;
+  if (pausedJob?.domain === domain) pausedJob = undefined;
   const notify = (payload: JsonRecord) => {
     if (job.delivery) job.delivery.client(payload);
     else sendClient(payload);
