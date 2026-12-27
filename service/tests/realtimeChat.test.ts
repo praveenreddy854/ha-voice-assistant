@@ -934,3 +934,40 @@ test("after a paused job is redirected to another domain, stop applies to its re
   assert.deepEqual(stopped, ["tv-job", "ha-job"]);
   cleanup(fixture);
 });
+
+for (const replaced of [true, false]) test(`follow-ups to a paused TV job that is gone ${replaced ? "never touch its replacement" : "cancel nothing"}`, async (t) => {
+  for (const tool of ["control_active_run", "control_tv_agent"]) for (const action of ["stop", "continue", "change"]) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let run: Message | null = null;
+    let result: Message = {};
+    const touched: string[] = [];
+    const touch = () => { touched.push(run!.id); return run; };
+    const fixture = proxyFixture(async (request, _instructions, _tools, execute) => {
+      if (request.command === "Open Netflix") await execute("start_tv_agent", { prompt: "Open Netflix" });
+      else result = JSON.parse(await execute(tool, { action, prompt: "Open YouTube" }));
+      return "Done.";
+    }, {
+      getActiveRun: (domain = "tv") => domain === "tv" ? run : null,
+      pauseActiveRun: () => { run!.status = "paused"; return { ...run }; },
+      cancelActiveRun: touch, resumeActiveRun: touch,
+    });
+    const say = async (text: string) => {
+      fixture.client.receive({ type: "user_text", text });
+      t.mock.timers.tick(800);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    await say("Open Netflix");
+    const original = fixture.getTvCallbacks();
+    run = { id: "tv-job", domain: "tv", status: "running" };
+    fixture.client.receive({ type: "pause_active_agent", domain: "tv", jobId: "tv-job" });
+    run = replaced ? { id: "shortcut-job", domain: "tv", status: "paused" } : null;
+    await say("follow up");
+    // With no TV job left, an explicit TV change is simply a new TV request.
+    const startsNew = !replaced && tool === "control_tv_agent" && action === "change";
+    assert.equal(result.success, startsNew, `${tool} ${action}`);
+    assert.equal(fixture.getTvCallbacks() !== original, startsNew, `${tool} ${action}`);
+    assert.deepEqual(touched, []);
+    cleanup(fixture);
+  }
+});
