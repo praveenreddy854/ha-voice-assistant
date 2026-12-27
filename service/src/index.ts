@@ -57,6 +57,8 @@ import { startOutDirCleaner } from "./outDirCleaner";
 import { startProactiveReminders } from "./proactiveReminders";
 import { startMemoryConsolidation } from "./memory";
 import { createAppleShortcutRouter } from "./appleShortcutRouter";
+import { loadGoogleHomeConfig } from "./googleHome/config";
+import { createGoogleHomeRouter } from "./googleHome/router";
 import { TextAssistantSessionManager } from "./textAssistantSessions";
 import { safeErrorDetails } from "./logSanitizer";
 // Teaching mode imports - for recording manual steps and fine-tuning data
@@ -97,6 +99,11 @@ app.use(
     sessions: appleShortcutSessions,
   })
 );
+
+const googleHomeConfig = loadGoogleHomeConfig();
+if (googleHomeConfig) {
+  app.use("/api/integrations/google-home", createGoogleHomeRouter(googleHomeConfig));
+}
 
 // Ensure data directory exists
 const DATA_DIR = path.join(__dirname, "../data");

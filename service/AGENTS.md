@@ -385,6 +385,7 @@ Located in `src/prompts/`:
 | `/` | GET | Operations home with links to evals, telemetry, and performance dashboards |
 | `/api/realtime-chat` | WS | Realtime Voice Agent audio/tool proxy |
 | `/api/integrations/apple-shortcuts/sessions*` | Various | LAN-only, unauthenticated Text Assistant session lifecycle |
+| `/api/integrations/google-home*` | Various | Google Home OAuth and fulfillment; mounted only when configured (see `docs/google-home.md`) |
 | `/api/agent/run` | POST | Run registered Specialist agents |
 | `/api/teaching/*` | Various | Teaching mode endpoints |
 | `/api/scheduled-tasks/*` | Various | ScheduledTask read/cancel endpoints |

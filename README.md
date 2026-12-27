@@ -251,6 +251,13 @@ a local-URL placeholder; local packaging injects that URL and produces an
 ignored, signed `.shortcut` file. See
 [`docs/apple-shortcuts.md`](docs/apple-shortcuts.md) for setup and safety notes.
 
+### Google Home
+
+Google Home can turn chosen lights and switches on and off through a
+cloud-to-cloud integration. It is disabled until configured and requires an
+HTTPS proxy that exposes only its own paths. See
+[`docs/google-home.md`](docs/google-home.md).
+
 ### Proactive Reminders
 
 When Azure Cosmos DB logging is enabled, a scheduled job reads the captured
