@@ -329,6 +329,19 @@ test("online TV revalidation recomputes injected scores and still checks citatio
   await assert.rejects(evaluateOnline(assessment(), async () => ({ grade: invalid }), judge, new AbortController().signal), /nonexistent/);
 });
 
+test("online TV score survives step wording differences but not a step conflict", async () => {
+  const judge = (objective: string, verdict: "pass" | "fail") => makeJudge(async () => {
+    const output = grade("complete", ["moderate"]);
+    output.steps = [{ ...output.task, objective, verdict, startingState: "unknown", alreadySatisfied: false }];
+    return { output };
+  });
+  const run = (verdict: "pass" | "fail") => evaluateOnline(assessment(), judge("content_playing", "pass"), judge("playback started", verdict), new AbortController().signal);
+  const reworded = await run("pass");
+  assert.equal(reworded.score, 85); assert.equal(reworded.reviewRequired, false); assert.equal(reworded.stepDifferences, true);
+  const conflict = await run("fail");
+  assert.equal(conflict.score, null); assert.deepEqual(conflict.disagreements, ["steps"]);
+});
+
 test("online scored TV disagreement retains independent grades and withholds the consensus score", async () => {
   const primary = makeJudge(async () => ({ output: grade("complete", ["moderate"]) }));
   const reviewer = makeJudge(async () => ({ output: grade("complete") }));

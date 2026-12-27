@@ -25,6 +25,8 @@ export interface OnlineRecord {
   verdicts?: OnlineQuality["verdicts"];
   reviewRequired?: boolean;
   disagreements?: string[];
+  /** Absent on records graded before consensus version 4. */
+  stepDifferences?: boolean;
   score?: number | null;
   judgeUsage?: OnlineQuality["usage"];
 }
@@ -104,7 +106,7 @@ export class OnlineEvalEngine {
     await this.store.write<OnlineRecord>("records", {
       ...record, status: "completed", finishedAt: result.finishedAt, error: undefined,
       verdicts: result.quality.verdicts, reviewRequired: result.quality.reviewRequired,
-      disagreements: result.quality.disagreements, score: result.quality.score, judgeUsage: result.quality.usage,
+      disagreements: result.quality.disagreements, stepDifferences: result.quality.stepDifferences, score: result.quality.score, judgeUsage: result.quality.usage,
     });
   }
 
@@ -129,6 +131,8 @@ export class OnlineEvalEngine {
         .sort((a, b) => a.sourceStartedAt.localeCompare(b.sourceStartedAt) || a.id.localeCompare(b.id))[0];
       if (!record) return false;
       record.status = "running"; record.startedAt = this.now().toISOString();
+      // A record queued before an upgrade belongs to the version that actually grades it.
+      record.graderVersion = ONLINE_GRADER_VERSION;
       await this.store.write("records", record);
       try {
         const snapshot = await this.store.read<OnlineSnapshot>("snapshots", record.id);

@@ -8,6 +8,7 @@ import type { OnlineEnrollment, OnlineRecord, OnlineResult, OnlineSnapshot } fro
 import { onlineStore, onlineSupervisor, type OnlineEvalSupervisor } from "./supervisor";
 import { onlinePage } from "./page";
 
+const stepsOnly = (record: OnlineRecord) => Boolean(record.stepDifferences && !record.reviewRequired);
 export function onlineSummary(records: OnlineRecord[]) {
   const completed = records.filter(record => record.status === "completed");
   const outcomes = Object.fromEntries(dimensions.map(dimension => [dimension,
@@ -21,6 +22,7 @@ export function onlineSummary(records: OnlineRecord[]) {
   }
   return {
     total: records.length, completed: completed.length, reviewRequired: completed.filter(record => record.reviewRequired).length,
+    stepsOnly: completed.filter(stepsOnly).length,
     states: Object.fromEntries(["queued", "running", "completed", "eval_error", "skipped"].map(state => [state, records.filter(record => record.status === state).length])),
     outcomes,
     cohorts: [...cohorts.values()].map(rows => ({
@@ -30,6 +32,7 @@ export function onlineSummary(records: OnlineRecord[]) {
       taskFail: rows.filter(record => record.verdicts?.task === "fail").length,
       taskUnknown: rows.filter(record => record.verdicts?.task === "unknown").length,
       reportingFail: rows.filter(record => record.verdicts?.reporting === "fail").length,
+      reviewRequired: rows.filter(record => record.reviewRequired).length, stepsOnly: rows.filter(stepsOnly).length,
     })),
   };
 }
