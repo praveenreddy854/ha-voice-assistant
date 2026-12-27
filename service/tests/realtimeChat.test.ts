@@ -567,3 +567,37 @@ test("a paused job does not hide another running job from the idle close", async
   assert.equal(closed(), true);
   cleanup(fixture);
 });
+
+test("a job resumed after its session closed reports to the session that resumed it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const run: Message = { id: "tv-job", domain: "tv", status: "paused" };
+  const fixture = proxyFixture(async (request, _instructions, _tools, execute) => {
+    if (request.command === "continue") await execute("control_active_run", { action: "continue" });
+    else await execute("start_tv_agent", { prompt: "Open Netflix" });
+    return "On it.";
+  }, {
+    getActiveRun: () => run,
+    resumeActiveRun: () => { run.status = "running"; return run; },
+  });
+  const say = async (session: ReturnType<typeof fixture.connect>, text: string) => {
+    session.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+    session.client.receive({ type: "input_end" });
+  };
+  await say(fixture, "Open Netflix");
+  t.mock.timers.tick(5000);
+  assert.equal(fixture.azure.sent.at(-1)?.type, "session.close");
+  fixture.azure.emit("close");
+  const next = fixture.connect();
+  await say(next, "continue");
+  fixture.client.sent = [];
+  fixture.azure.sent = [];
+  fixture.getTvCallbacks().onComplete("Netflix is open");
+  assert.deepEqual(next.client.sent.at(-1), { type: "async_job_finished", domain: "tv", status: "completed" });
+  assert.equal(next.azure.sent.at(-1)?.type, "session.commentary.append");
+  assert.match(next.azure.sent.at(-1)?.content, /Done/);
+  assert.deepEqual([...fixture.client.sent, ...fixture.azure.sent], []);
+  next.client.emit("close");
+  next.azure.emit("close");
+});

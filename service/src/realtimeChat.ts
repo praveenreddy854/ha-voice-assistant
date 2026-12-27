@@ -219,10 +219,27 @@ function compactMemoryPayload(memory: {
   };
 }
 
+// One run is active per domain. Resuming it from a later session rebinds where
+// its result goes, because the session that started it may have closed.
+const jobDeliveries = new Map<ActiveRunDomain, VoiceDelivery | undefined>();
+function bindJobDelivery(domain: ActiveRunDomain) {
+  jobDeliveries.set(domain, voiceDelivery.getStore());
+  return {
+    notify: (payload: JsonRecord) => {
+      const delivery = jobDeliveries.get(domain);
+      if (delivery) delivery.client(payload);
+      else sendClient(payload);
+    },
+    speak: (content: string) => {
+      const delivery = jobDeliveries.get(domain);
+      if (delivery) delivery.speak(content);
+      else requestAssistantSpeech(content);
+    },
+  };
+}
+
 function startRealtimeTvJob(prompt: string) {
-  const delivery = voiceDelivery.getStore();
-  const notify = (payload: JsonRecord) => delivery ? delivery.client(payload) : sendClient(payload);
-  const speak = (content: string) => delivery ? delivery.speak(content) : requestAssistantSpeech(content);
+  const { notify, speak } = bindJobDelivery("tv");
   const started = startTvAgentJob(prompt, {
     onComplete: (message) => {
       notify({ type: "async_job_finished", domain: "tv", status: "completed" });
@@ -238,9 +255,7 @@ function startRealtimeTvJob(prompt: string) {
 }
 
 function startRealtimeScheduledTaskJob(prompt: string) {
-  const delivery = voiceDelivery.getStore();
-  const notify = (payload: JsonRecord) => delivery ? delivery.client(payload) : sendClient(payload);
-  const speak = (content: string) => delivery ? delivery.speak(content) : requestAssistantSpeech(content);
+  const { notify, speak } = bindJobDelivery("scheduled_task");
   const started = startActiveRun({
     domain: "scheduled_task",
     prompt,
@@ -286,9 +301,7 @@ function startRealtimeScheduledTaskJob(prompt: string) {
 }
 
 function startRealtimeHomeAssistantJob(command: string) {
-  const delivery = voiceDelivery.getStore();
-  const notify = (payload: JsonRecord) => delivery ? delivery.client(payload) : sendClient(payload);
-  const speak = (content: string) => delivery ? delivery.speak(content) : requestAssistantSpeech(content);
+  const { notify, speak } = bindJobDelivery("home_assistant");
   const started = startActiveRun({
     domain: "home_assistant",
     prompt: command,
@@ -416,6 +429,7 @@ function controlActiveRun(
         message: `There is no paused ${runDescription} to continue.`,
       });
     }
+    bindJobDelivery(resumed.domain);
     sendClient({
       type: "async_job_started",
       domain: resumed.domain,

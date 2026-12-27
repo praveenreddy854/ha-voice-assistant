@@ -416,6 +416,8 @@ test("the mic cap waits for delegated reasoning before its speech begins", async
   queueSpeech(1);
   receive({ type: "response_done", fullText: "The final result" });
   await vi.advanceTimersByTimeAsync(1200);
+  // A separate result could still follow, so the turn allows a short grace.
+  await vi.advanceTimersByTimeAsync(2001);
   await turn;
   expect(onDone).toHaveBeenCalledExactlyOnceWith("The final result");
   expect(getUserMedia).toHaveBeenCalledTimes(1);
@@ -933,7 +935,7 @@ for (const [name, events] of Object.entries({
     receive({ type: "transcript_delta", text });
     receive({ type: "response_done", fullText: text });
   }
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(2001);
   await turn;
   expect(onDone.mock.calls).toEqual([["On it."], ["Done."]]);
   expect(vi.getTimerCount()).toBe(0);
@@ -949,5 +951,25 @@ test("a quiet duplicate completion does not wait for speech", async () => {
   receive({ type: "assistant_work_finished", delegationId: "a", quiet: true });
   await vi.advanceTimersByTimeAsync(0);
   expect(resolved).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("an unrelated reply after finished work does not hide the result that follows", async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "assistant_work_started", delegationId: "a" });
+  await vi.advanceTimersByTimeAsync(32000);
+  receive({ type: "assistant_work_finished", delegationId: "a" });
+  for (const text of ["One moment.", "It is sunny."]) {
+    receive({ type: "transcript_delta", text });
+    receive({ type: "response_done", fullText: text });
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(resolved).toBe(false);
+  }
+  await vi.advanceTimersByTimeAsync(101);
+  expect(resolved).toBe(true);
+  expect(onDone.mock.calls).toEqual([["One moment."], ["It is sunny."]]);
   expect(vi.getTimerCount()).toBe(0);
 });

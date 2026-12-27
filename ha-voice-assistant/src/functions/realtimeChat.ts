@@ -174,7 +174,7 @@ function resolveCurrentTurn(): void {
   clearTimeout(onsetTimer);
   onsetTimer = undefined;
   // A new turn inherits a result already announced outside one.
-  if (!assistantSpeakingOutsideTurn) clearResults();
+  if (!assistantSpeakingOutsideTurn) clearResult();
   onMicReady = undefined;
   clearListeningWindow();
   stopMicStreaming();
@@ -200,25 +200,24 @@ function releaseOutsideTurnSpeech(): void {
   globalOnAsyncAssistantSpeechEnd?.({ followupExpected: false });
 }
 
-// Finished work is announced before its result is spoken. Count those results
-// separately from the reply in progress, which may be an earlier one.
+// Finished work is announced before its result is spoken, and replies do not say
+// which result they contain. Until one ends without another starting shortly
+// after, assume a result is still to come.
 let replyOpen = false;
-let resultsDue = 0;
-let replyMayDeliver = false; // A result was already due when this reply began.
+let resultDue = false;
 let resultTimer: ReturnType<typeof setTimeout> | undefined;
 
 function expectResult(): void {
   clearTimeout(resultTimer);
-  resultsDue++;
+  resultDue = true;
 }
 
-function clearResults(): void {
+function clearResult(): void {
   clearTimeout(resultTimer);
-  resultsDue = 0;
+  resultDue = false;
 }
 
 function noteReplyActivity(): void {
-  if (!replyOpen) replyMayDeliver = resultsDue > 0;
   replyOpen = true;
   clearTimeout(resultTimer);
   assistantResponsePending = true;
@@ -228,19 +227,16 @@ function noteReplyActivity(): void {
 function closeReply(): void {
   if (!replyOpen) return;
   replyOpen = false;
-  if (replyMayDeliver && resultsDue > 0) resultsDue--;
-  if (!resultsDue) return;
-  // One reply can speak several results, so allow only a short time for the
-  // next one to start.
+  if (!resultDue) return;
   clearTimeout(resultTimer);
   resultTimer = setTimeout(() => {
-    clearResults();
+    clearResult();
     resolveExpiredTurnWhenFinished();
   }, RESULT_GRACE_MS);
 }
 
 function resolveExpiredTurnWhenFinished(): void {
-  if (currentMode === "voice" && listeningWindowExpired && onsetTimer === undefined && !assistantResponsePending && resultsDue === 0 &&
+  if (currentMode === "voice" && listeningWindowExpired && onsetTimer === undefined && !assistantResponsePending && !resultDue &&
       pendingAssistantWork.size === 0 && activeAgentJobs.size === 0) resolveCurrentTurn();
 }
 
@@ -906,7 +902,7 @@ export function stopRealtimeChat(options: { closeAudioOutput?: boolean } = {}): 
 
 function resetRealtimeSocket(): void {
   replyOpen = false;
-  clearResults();
+  clearResult();
   if (activeConnectTimer) clearTimeout(activeConnectTimer);
   activeConnectTimer = null;
   activeSessionReady = false;
