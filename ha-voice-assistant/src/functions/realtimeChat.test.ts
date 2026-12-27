@@ -801,3 +801,26 @@ test("a silent reply finishing in the previous reply's drain cushion waits its t
   expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("a session closing in the drain cushion still saves every received reply", async () => {
+  const onDone = vi.fn();
+  const { turn, output } = await beginVoice(onDone);
+  queueSpeech(4);
+  const source = output.createBufferSource.mock.results[0].value;
+  const endsInMs = Math.round((source.start.mock.calls[0][0] + 4) * 1000);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(1000);
+  receive({ type: "transcript_delta", text: "Second" });
+  await vi.advanceTimersByTimeAsync(endsInMs - 1000 + 20);
+  output.currentTime = endsInMs / 1000 + 0.02;
+  (source.onended as unknown as () => void)();
+  receive({ type: "response_done", fullText: "Second" });
+  receive({ type: "session_ended" });
+  await vi.advanceTimersByTimeAsync(200);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+  const history = localStorage.getItem("voiceAssistantMessageHistory");
+  expect(history).toContain("First");
+  expect(history).toContain("Second");
+  expect(vi.getTimerCount()).toBe(0);
+});

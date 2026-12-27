@@ -470,7 +470,8 @@ function handleMessage(event: MessageEvent): void {
           clearListeningWindow();
           stopMicStreaming();
           const lifecycle = turnLifecycleVersion;
-          void waitForQueuedAudio().then(() => {
+          // Replies already received must be saved before the turn closes.
+          void Promise.all([waitForQueuedAudio(), lastCompletion]).then(() => {
             if (lifecycle !== turnLifecycleVersion) return;
             resolveCurrentTurn();
             releaseOutsideTurnSpeech();
