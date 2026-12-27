@@ -1,4 +1,5 @@
 import http from "http";
+import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { redactLogText } from "./logSanitizer";
 import { LiveDelegationController, type VoiceHistoryItem } from "./liveDelegation";
@@ -38,7 +39,7 @@ import {
 } from "./memory";
 import { executeHomeAssistantCapability, executeScheduledTaskCapability } from "./assistantCapabilities";
 import { executeWebSearch } from "./webSearch";
-import { buildRealtimeInstructions, buildRealtimeTurnInstructions, needsActionConfirmation, REALTIME_TOOLS } from "./realtimeAgent";
+import { buildRealtimeInstructions, buildRealtimeTurnInstructions, needsActionConfirmation, REALTIME_TOOLS, type RecentJobOutcome } from "./realtimeAgent";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -53,6 +54,7 @@ let fullTranscript = "";
 let pendingFollowUp = false;
 interface VoiceDelivery {
   session: WebSocket;
+  conversationId: string;
   // The job this request refers to, and every job it may affect.
   run: ActiveRunSnapshot | null;
   runIds: Partial<Record<ActiveRunDomain, string>>;
@@ -253,7 +255,23 @@ function appearedDuringRequest(run: ActiveRunSnapshot | null): boolean {
   const job = voiceJobs.get(run.domain);
   return job?.delivery !== request || job?.jobId !== run.id;
 }
-function trackVoiceJob(domain: ActiveRunDomain) {
+// How recent voice jobs ended, for follow-ups in the same browser conversation.
+// Matches the five-minute conversation history.
+const OUTCOME_MAX_AGE_MS = 5 * 60_000;
+const OUTCOME_MAX_COUNT = 5;
+const OUTCOME_MAX_CHARS = 1000;
+let jobOutcomes: (Omit<RecentJobOutcome, "secondsAgo"> & { conversationId: string; endedAt: number })[] = [];
+function recentJobOutcomes(conversationId: string): RecentJobOutcome[] {
+  const now = Date.now();
+  jobOutcomes = jobOutcomes.filter((job) => now - job.endedAt <= OUTCOME_MAX_AGE_MS);
+  return jobOutcomes
+    .filter((job) => job.conversationId === conversationId)
+    .slice(-OUTCOME_MAX_COUNT)
+    .map(({ domain, request, status, result, endedAt }) => ({
+      domain, request, status, result, secondsAgo: Math.round((now - endedAt) / 1000),
+    }));
+}
+function trackVoiceJob(domain: ActiveRunDomain, prompt: string) {
   const job: VoiceJob = { delivery: voiceDelivery.getStore() };
   voiceJobs.set(domain, job);
   if (pausedJob?.domain === domain) pausedJob = undefined;
@@ -261,14 +279,27 @@ function trackVoiceJob(domain: ActiveRunDomain) {
     if (job.delivery) job.delivery.client(payload);
     else sendClient(payload);
   };
+  const ended = (status: RecentJobOutcome["status"], result: string) => {
+    if (!job.delivery) return;
+    jobOutcomes.push({
+      conversationId: job.delivery.conversationId,
+      domain,
+      request: prompt.slice(0, OUTCOME_MAX_CHARS),
+      status,
+      result: result.slice(0, OUTCOME_MAX_CHARS),
+      endedAt: Date.now(),
+    });
+  };
   return {
+    ended,
     accepted: (jobId: string) => {
       job.jobId = jobId;
       notify({ type: "async_job_started", domain, jobId });
     },
     notify,
-    // A voice replacement in the same domain has already announced itself.
     onCancelled: () => {
+      ended("cancelled", "Stopped or replaced before it finished; its effects may be incomplete.");
+      // A voice replacement in the same domain has already announced itself.
       if (voiceJobs.get(domain) === job) notify({ type: "async_job_dropped", domain, jobId: job.jobId });
     },
     speak: (content: string) => {
@@ -279,14 +310,16 @@ function trackVoiceJob(domain: ActiveRunDomain) {
 }
 
 function startRealtimeTvJob(prompt: string) {
-  const { accepted, notify, speak, onCancelled } = trackVoiceJob("tv");
+  const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("tv", prompt);
   const started = startTvAgentJob(prompt, {
     onCancelled,
     onComplete: (message) => {
+      ended("completed", message);
       notify({ type: "async_job_finished", domain: "tv", status: "completed" });
       speak(completionSpeechInstructions({ prompt, message }));
     },
     onError: (message) => {
+      ended("failed", message);
       notify({ type: "async_job_finished", domain: "tv", status: "error" });
       speak(failureSpeechInstructions("TV command", message));
     },
@@ -296,7 +329,7 @@ function startRealtimeTvJob(prompt: string) {
 }
 
 function startRealtimeScheduledTaskJob(prompt: string) {
-  const { accepted, notify, speak, onCancelled } = trackVoiceJob("scheduled_task");
+  const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("scheduled_task", prompt);
   const started = startActiveRun({
     domain: "scheduled_task",
     prompt,
@@ -312,6 +345,7 @@ function startRealtimeScheduledTaskJob(prompt: string) {
       return result.message || "Done";
     },
     onComplete: (message, run) => {
+      ended("completed", message);
       notify({
         type: "async_job_finished",
         domain: "scheduled_task",
@@ -323,6 +357,7 @@ function startRealtimeScheduledTaskJob(prompt: string) {
       );
     },
     onError: (message, run) => {
+      ended("failed", message);
       notify({
         type: "async_job_finished",
         domain: "scheduled_task",
@@ -339,7 +374,7 @@ function startRealtimeScheduledTaskJob(prompt: string) {
 }
 
 function startRealtimeHomeAssistantJob(command: string) {
-  const { accepted, notify, speak, onCancelled } = trackVoiceJob("home_assistant");
+  const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("home_assistant", command);
   const started = startActiveRun({
     domain: "home_assistant",
     prompt: command,
@@ -358,6 +393,7 @@ function startRealtimeHomeAssistantJob(command: string) {
       };
     },
     onComplete: (result, run) => {
+      ended("completed", result.message);
       notify({
         type: "async_job_finished",
         domain: "home_assistant",
@@ -373,6 +409,7 @@ function startRealtimeHomeAssistantJob(command: string) {
       );
     },
     onError: (message, run) => {
+      ended("failed", message);
       notify({
         type: "async_job_finished",
         domain: "home_assistant",
@@ -716,6 +753,7 @@ Delegate device actions, state queries, scheduling, TV control, memory, web sear
 Never claim an action succeeded until its backend result confirms success. Ask for any required clarification or confirmation.
 After an accepted command say "On it." once, and after routine success say "Done." Questions and failures need a clear answer.
 Interrupting speech does not cancel a running action. Delegate explicit requests to pause, resume, change, or cancel work.
+Delegate questions about whether an earlier request worked or how it ended; you do not have its full result.
 Delegate answers to a pending clarification or confirmation to the application, including short answers such as yes or no.
 Only the application can accept commands, confirm actions, or report their outcome. Do not acknowledge acceptance before its result arrives.
 User and assistant transcript fragments can overlap; do not interpret each fragment as a completed turn.`;
@@ -742,6 +780,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
   // five-minute history after session_ready. Never reuse another client's turns.
   const voiceHistory: VoiceHistoryItem[] = [];
   let historyRestored = false;
+  // The browser's own ID keeps job outcomes with its conversation when it reconnects.
+  let conversationId: string = randomUUID();
 
   const current = () => azureWs === ws;
   const send = (payload: JsonRecord) => {
@@ -794,6 +834,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       if (target.gone && target.run) runIds[target.run.domain] = target.run.id;
       const delivery: VoiceDelivery = {
         session: ws,
+        conversationId,
         run: target.run,
         runIds,
         client: (payload) => {
@@ -804,13 +845,15 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
           else append(content, request.delegationId);
         },
       };
+      const recentJobs = recentJobOutcomes(conversationId);
       const runtime = target.gone
-        ? "Runtime state: The job the user paused is no longer active. If this message is about that job, say so and do not control a different one."
-        : buildRealtimeTurnInstructions({ activeRun: target.run });
+        ? `Runtime state: The job the user paused is no longer active. If this message is about that job, say so and do not control a different one.\n\n${buildRealtimeTurnInstructions({ recentJobs })}`.trim()
+        : buildRealtimeTurnInstructions({ activeRun: target.run, recentJobs });
       return voiceDelivery.run(delivery, () => runLiveVoiceAgent(request, `${REALTIME_INSTRUCTIONS}\n${runtime}`, REALTIME_TOOLS as LiveVoiceTool[], executeRealtimeTool));
     },
   });
-  ws.on("conversation_history", (items: unknown, sentAt: unknown) => {
+  ws.on("conversation_history", (items: unknown, sentAt: unknown, browserConversationId: unknown) => {
+    if (typeof browserConversationId === "string" && browserConversationId) conversationId = browserConversationId;
     // Completed browser transcripts also fill gaps from Live's direct replies.
     // Do not replace history while a serialized reasoning request is using it.
     if (closing || delegations.busy || !Array.isArray(items)) return;
@@ -992,7 +1035,7 @@ export function setupRealtimeChatProxy(server: http.Server): void {
         const msg = JSON.parse(data.toString());
         if (!azureReady || !azureWs) return;
         if (msg.type === "conversation_history") {
-          azureWs.emit("conversation_history", msg.history, msg.sentAt);
+          azureWs.emit("conversation_history", msg.history, msg.sentAt, msg.conversationId);
         } else if (msg.type === "input_audio" && msg.audio) {
           sendAzure({ type: "session.input_audio.append", audio: msg.audio });
         } else if (msg.type === "input_end") {

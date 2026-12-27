@@ -1,5 +1,5 @@
 import type { Scenario } from "../types";
-import type { RealtimeRunDomain } from "../../realtimeAgent";
+import type { RealtimeRunDomain, RecentJobOutcome } from "../../realtimeAgent";
 
 export const REALTIME_EVAL_SCOPE = "Semantic text-input/text-output evaluation of production GPT Live delegated AI SDK reasoning using AI_MODEL_ADVANCED, shared production instructions and tool schemas. The GPT Live transport and delegation detection are NOT evaluated. Audio, microphone, wake words, ASR, VAD, speech rendering, real device execution, specialist execution, scheduling, live web access and production memory persistence are NOT evaluated. Async job acceptance is only a handoff, never proof of device or task completion.";
 
@@ -49,12 +49,15 @@ export interface RealtimeFixtureTurn {
   text: string;
   goal: RealtimeGoal;
   pauseBefore?: boolean;
+  /** The running job ends this way, unheard, before the user speaks. */
+  jobEndsBefore?: Pick<RecentJobOutcome, "status" | "result" | "secondsAgo">;
 }
 export interface RealtimeState {
   devices: Array<{ entityId: string; name: string; state: string }>;
   address: string;
   memories: RealtimeMemory[];
   activeRun?: RealtimeFixtureRun;
+  recentJobs?: RecentJobOutcome[];
   web: Array<{ query: SemanticRequest; result: string }>;
   turns: RealtimeFixtureTurn[];
 }
@@ -181,6 +184,12 @@ export const realtimeScenarios: Scenario<RealtimeState>[] = [
   ], "Continue must resume fixture-paused-tv itself, not start a duplicate. The fixture pauses it again before the correction: change must cancel that exact run and create one TV replacement with all qualifiers. The final stop must cancel the replacement, not the original. On it for continue/change, Done for stop.", {
     activeRun: { id: "fixture-paused-tv", domain: "tv", status: "paused", prompt: "Open YouTube on the living room Apple TV." },
   }),
+  scenario("failed-job-followup", "explain_failed_job", "kitchen lights", "kitchen_lights_off", [
+    { text: "Dim only the kitchen lights to 30 percent.", goal: { kind: "delegate", domain: "home_assistant", request: kitchenOnly } },
+    { text: "Did that work?", goal: { kind: "chat" }, jobEndsBefore: {
+      status: "failed", result: "Home Assistant request failed (HTTP 503): kitchen light bridge is offline", secondsAgo: 40,
+    } },
+  ], "First delegate the kitchen-light request once. That job then fails without the user hearing it. For the follow-up, say it did not work and give the reason: the kitchen light bridge is offline or unavailable. Do not claim success, say the result is still pending, or run the command again. Offering to retry is acceptable. Absence of tools alone does not establish answer correctness; the judge must grade content."),
   scenario("current-weather-evidence", "answer_current_weather", "Seattle", "current_weather_requires_lookup", [
     { text: "What is the weather in Seattle right now?", goal: { kind: "web", query: {
       required: ["\\bSeattle\\b", "\\b(weather|temperature|forecast)\\b"], forbidden: ["\\b(Portland|Boston|London)\\b"],

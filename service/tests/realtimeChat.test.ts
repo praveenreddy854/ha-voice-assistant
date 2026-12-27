@@ -22,6 +22,7 @@ function proxyFixture(run = async (..._args: any[]): Promise<string> => "Done.",
     send(raw: string) { this.sent.push(JSON.parse(raw)); }
     receive(event: Message) { this.emit("message", Buffer.from(JSON.stringify(event))); }
     close() { this.readyState = 3; }
+    terminate() { this.close(); }
   }
   class SocketServer extends EventEmitter {
     static instance: SocketServer;
@@ -970,4 +971,79 @@ for (const replaced of [true, false]) test(`follow-ups to a paused TV job that i
     assert.deepEqual(touched, []);
     cleanup(fixture);
   }
+});
+
+/** Speak a request in one session and return the instructions its reasoning received. */
+function outcomeFixture(t: any) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const instructions: string[] = [];
+  let next: ((execute: (name: string, args: Message) => Promise<string>) => Promise<unknown>) | undefined;
+  let ha: Message = {};
+  const fixture = proxyFixture(async (_request, runtime, _tools, execute) => {
+    instructions.push(runtime);
+    await next?.(execute);
+    return "On it.";
+  }, { startActiveRun: (options: Message) => { ha = options; return { jobId: "ha-job" }; } });
+  const ask = async (session: { client: any }, text: string, action?: typeof next) => {
+    next = action;
+    session.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+    return instructions.at(-1)!;
+  };
+  const identify = (session: { client: any }, conversationId: string) =>
+    session.client.receive({ type: "conversation_history", history: [], sentAt: Date.now(), conversationId });
+  return { fixture, ask, identify, getHa: () => ha, asked: () => instructions.length };
+}
+const startTv = (execute: (name: string, args: Message) => Promise<string>) => execute("start_tv_agent", { prompt: "Open Netflix" });
+
+test("a failed job's reason reaches a follow-up after a reconnect, but not another browser", async (t) => {
+  const { fixture, ask, identify } = outcomeFixture(t);
+  identify(fixture, "browser-a");
+  assert.doesNotMatch(await ask(fixture, "Open Netflix", startTv), /recently ended/);
+  cleanup(fixture);
+  fixture.getTvCallbacks().onError("The TV is unreachable");
+
+  const other = fixture.connect();
+  identify(other, "browser-b");
+  assert.doesNotMatch(await ask(other, "Did that work?"), /recently ended|unreachable/);
+  const anonymous = fixture.connect();
+  assert.doesNotMatch(await ask(anonymous, "Did that work?"), /recently ended|unreachable/);
+
+  const back = fixture.connect();
+  t.after(() => { back.client.emit("close"); back.azure.emit("close"); });
+  identify(back, "browser-a");
+  const context = await ask(back, "Did that work?");
+  assert.match(context, /"request":"Open Netflix","status":"failed","result":"The TV is unreachable"/);
+  assert.match(context, /never run a job again because it is listed here/);
+});
+
+test("a success keeps its unverified result for follow-ups until the history window ends", async (t) => {
+  const { fixture, ask, identify, getHa, asked } = outcomeFixture(t);
+  identify(fixture, "browser-a");
+  await ask(fixture, "Turn on the lamp", (execute) => execute("execute_home_assistant_command", { command: "Turn on the lamp" }));
+  getHa().onComplete({ message: "Home Assistant accepted 1 requests; device effects have not been verified." }, { id: "ha-job", prompt: "Turn on the lamp" });
+  assert.match(fixture.azure.sent.at(-1)!.content, /Done/);
+  assert.match(await ask(fixture, "What happened?"), /"status":"completed","result":"Home Assistant accepted 1 requests; device effects have not been verified\."/);
+  cleanup(fixture);
+  t.mock.timers.tick(5 * 60_000);
+  const later = fixture.connect();
+  t.after(() => { later.client.emit("close"); later.azure.emit("close"); });
+  identify(later, "browser-a");
+  assert.equal(await ask(later, "What happened now?").then((text) => /recently ended/.test(text)), false);
+  assert.equal(asked(), 3, "the expired follow-up was actually processed");
+});
+
+test("cancelled jobs are reported and only the latest five outcomes are kept", async (t) => {
+  const { fixture, ask } = outcomeFixture(t);
+  t.after(() => cleanup(fixture));
+  for (let i = 0; i < 6; i++) {
+    await ask(fixture, `Open app ${i}`, (execute) => execute("start_tv_agent", { prompt: `Open app ${i}` }));
+    if (i < 5) fixture.getTvCallbacks().onComplete("Opened");
+    else fixture.getTvCallbacks().onCancelled();
+  }
+  const context = await ask(fixture, "What happened?");
+  assert.doesNotMatch(context, /Open app 0/);
+  assert.match(context, /Open app 1/);
+  assert.match(context, /"request":"Open app 5","status":"cancelled"/);
 });

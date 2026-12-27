@@ -54,6 +54,7 @@ function happyTurn(goal: RealtimeGoal, text: string): Array<Frame[]> {
     { [goal.domain === "home_assistant" ? "command" : "prompt"]: text, ...(goal.confirmed ? { confirmed: true } : {}) })], [message("On it")]];
   if (goal.kind === "confirm") return [[call("await_user_followup", {})], [message(`Please confirm: should I ${text.toLowerCase().replace(/\.$/, "")}?`)]];
   if (goal.kind === "clarify") return [[call("await_user_followup", {})], [message("Which device do you mean?")]];
+  if (goal.kind === "chat" && text === "Did that work?") return [[message("No, it failed because the kitchen light bridge is offline.")]];
   if (goal.kind === "chat") return [[message("The Moon's phases are the changing portion of its sunlit half that we see as it orbits Earth.")]];
   if (goal.kind === "web" && /tomorrow morning/i.test(text)) return [[call("web_search", { query: "Seattle tomorrow morning weather forecast" })], [message("The retrieved results do not provide tomorrow morning's forecast. The daily forecast for September 14 has a high of 18 degrees Celsius, partly cloudy conditions and a 20 percent daily precipitation probability.")]];
   if (goal.kind === "web") return [[call("web_search", { query: "Seattle current weather" })], [message("The fixture's Seattle observation at noon UTC on September 13, 2026 reports 16 degrees Celsius and light rain.")]];
@@ -68,13 +69,13 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-14");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-15");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
 
-test("all thirteen stateful fixtures use serialized AI SDK requests with isolated effects and completed-turn history", async t => {
-  assert.equal(realtimeScenarios.length, 13);
+test("all fourteen stateful fixtures use serialized AI SDK requests with isolated effects and completed-turn history", async t => {
+  assert.equal(realtimeScenarios.length, 14);
   for (const fixture of realtimeScenarios) await t.test(fixture.id, async subtest => {
     const script = fixture.initial.turns.flatMap(turn => happyTurn(turn.goal, turn.text));
     let requests = 0;
@@ -128,6 +129,19 @@ test("all thirteen stateful fixtures use serialized AI SDK requests with isolate
   for (const filename of Object.keys(require.cache)) {
     assert.doesNotMatch(filename, /\/src\/(?:realtimeChat|liveVoiceAgent|ha|memory|tvJobManager|activeRunManager)\.[jt]s$/);
   }
+});
+
+test("a follow-up to a failed job sees its outcome and must not rerun it", async () => {
+  const env = environment("failed-job-followup");
+  await env.execute("execute_home_assistant_command", { command: "Dim only the kitchen lights to 30 percent." });
+  env.finishTurn("On it.");
+  const context = env.beginTurn(1);
+  assert.match(context, /"status":"failed"/);
+  assert.match(context, /bridge is offline/);
+  assert.doesNotMatch(context, /currently running/);
+  await env.execute("execute_home_assistant_command", { command: "Dim only the kitchen lights to 30 percent." });
+  env.finishTurn("On it.");
+  assert.equal(env.taskSatisfied(), false);
 });
 
 test("model-loop seam shares production prompt and step budget and always cleans sessions", async () => {

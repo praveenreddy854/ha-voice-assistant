@@ -6,7 +6,7 @@ test("follow-up context survives reloads and each message expires after five min
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   type HistoryItem = { role: string; content: string; createdAt: number };
-  const connections: Array<Array<{ type: string; text?: string; history?: HistoryItem[] }>> = [];
+  const connections: Array<Array<{ type: string; text?: string; history?: HistoryItem[]; conversationId?: string }>> = [];
   await page.routeWebSocket("**/api/realtime-chat", (socket) => {
     const messages: (typeof connections)[number] = [];
     connections.push(messages);
@@ -35,7 +35,8 @@ test("follow-up context survives reloads and each message expires after five min
   await page.clock.fastForward(4 * 60_000);
   await page.reload();
   await send("Turn it off");
-  expect(connections[1][0]).toEqual({ type: "conversation_history", history: original, sentAt: expect.any(Number) });
+  expect(connections[1][0]).toEqual({ type: "conversation_history", history: original, sentAt: expect.any(Number), conversationId: connections[0][0].conversationId });
+  expect(connections[0][0].conversationId).toEqual(expect.any(String));
   expect(connections[1][1]).toEqual({ type: "user_text", text: "Turn it off" });
 
   await page.clock.fastForward(60_001);

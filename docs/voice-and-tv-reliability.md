@@ -86,6 +86,13 @@ is a grouping heuristic, not an authoritative model or speech-completion event. 
 audio to drain before completing that response and ignores completion callbacks
 invalidated by a newer response, interruption, or Stop action.
 
+Each request also receives how that conversation's recent voice jobs ended: the
+request, whether it completed, failed or was cancelled, and its result, even if it
+was never spoken. The backend keeps up to five outcomes per conversation for five
+minutes, in memory only. A random ID stored by the browser matches outcomes to its
+conversation after a reconnect. A resumed job's outcome belongs to the conversation
+that resumed it.
+
 The explicit Stop action stops buffered audio immediately, including after the
 microphone deadline. Browser handling of `assistant_interrupted` and
 `speech_started` notifications also clears buffered playback, but the current GPT
