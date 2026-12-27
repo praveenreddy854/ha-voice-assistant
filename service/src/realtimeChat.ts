@@ -836,14 +836,17 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
     appendLiveContext("session.thinking.append", `The user submitted this request to the application: ${text}. The application is handling it; wait for its result.`, null, ws);
     delegations.submitText(text);
   });
-  const speechActivity = (startMs = leadingAudio.at(-1)?.packet.startMs) => {
-    speechActive = true;
-    // The browser schedules audio by timestamp, so a packet from before a gap
-    // would delay the first word. Replay only the immediate onset.
+  // The browser schedules audio by timestamp, so a packet from before a gap
+  // would delay the first word. Replay only the immediate onset, once the next
+  // packet's timestamp is known.
+  const replayOnset = (startMs: unknown) => {
     for (const { at, packet } of leadingAudio.splice(0)) {
       const gap = typeof startMs === "number" && typeof packet.startMs === "number" ? startMs - packet.startMs : 0;
       if (Date.now() - at <= ONSET_MS && gap >= 0 && gap <= ONSET_MS) sendClient(packet);
     }
+  };
+  const speechActivity = () => {
+    speechActive = true;
     if (closeTimer) clearTimeout(closeTimer);
     if (speechTimer) clearTimeout(speechTimer);
     // GPT Live has no speech-done event. This is a UI grouping heuristic only.
@@ -877,9 +880,11 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
         case "session.output_audio.delta": {
           const packet = { type: "audio_delta", audio: event.delta, startMs: event.start_ms, endMs: event.end_ms };
           // Keep pauses inside a reply, but never let silence start or extend one.
-          if (hasSpeech(String(event.delta || ""))) speechActivity(event.start_ms);
-          if (speechActive) sendClient(packet);
-          else {
+          if (hasSpeech(String(event.delta || ""))) speechActivity();
+          if (speechActive) {
+            replayOnset(event.start_ms);
+            sendClient(packet);
+          } else {
             leadingAudio.push({ at: Date.now(), packet });
             if (leadingAudio.length > LEADING_PACKETS) leadingAudio.shift();
           }

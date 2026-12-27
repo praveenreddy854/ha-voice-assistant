@@ -440,17 +440,15 @@ test("a soft onset is replayed in order when speech or a transcript starts the r
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const quiet = (id: number) => { const pcm = Buffer.alloc(8); pcm.writeInt16LE(id, 0); return pcm.toString("base64"); };
   const loud = quiet(5000);
-  for (const start of [
-    { type: "session.output_audio.delta", delta: loud },
-    { type: "session.output_transcript.delta", delta: "Hi" },
-  ]) {
+  const speech = { type: "session.output_audio.delta", delta: loud };
+  for (const start of [[speech], [{ type: "session.output_transcript.delta", delta: "Hi" }, speech]]) {
     const fixture = proxyFixture();
     for (let id = 1; id <= 6; id++) fixture.azure.receive({ type: "session.output_audio.delta", delta: quiet(id) });
     t.mock.timers.tick(300);
     assert.equal(fixture.client.sent.length, 0);
-    fixture.azure.receive(start);
+    for (const event of start) fixture.azure.receive(event);
     const audio = fixture.client.sent.filter((event) => event.type === "audio_delta").map((event) => event.audio);
-    assert.deepEqual(audio, [quiet(4), quiet(5), quiet(6), ...(start.delta === loud ? [loud] : [])]);
+    assert.deepEqual(audio, [quiet(4), quiet(5), quiet(6), loud]);
     cleanup(fixture);
   }
 });
@@ -479,14 +477,17 @@ test("a two-second pause inside a reply does not finish it", (t) => {
 test("stale quiet packets are not replayed when a later reply starts", (t) => {
   const pcm = (peak: number) => { const data = Buffer.alloc(8); data.writeInt16LE(peak, 0); return data.toString("base64"); };
   const audio = (peak: number, start_ms?: number) => ({ type: "session.output_audio.delta", delta: pcm(peak), start_ms });
+  const transcript = { type: "session.output_transcript.delta", delta: "Hi" };
   const cases = [
     // Contiguous timestamps replay; a jump drops only what came before it.
-    { quiet: [audio(1, 100), audio(2, 200)], wait: 100, start: audio(5000, 300), expected: [1, 2, 5000] },
-    { quiet: [audio(1, 100), audio(2, 8000)], wait: 100, start: audio(5000, 8100), expected: [2, 5000] },
-    { quiet: [audio(1, 100), audio(2, 8000)], wait: 100, start: { type: "session.output_transcript.delta", delta: "Hi" }, expected: [2] },
+    { quiet: [audio(1, 100), audio(2, 200)], wait: 100, start: [audio(5000, 300)], expected: [1, 2, 5000] },
+    { quiet: [audio(1, 100), audio(2, 8000)], wait: 100, start: [audio(5000, 8100)], expected: [2, 5000] },
+    { quiet: [audio(1, 100), audio(2, 8000)], wait: 100, start: [transcript, audio(5000, 8100)], expected: [2, 5000] },
+    // A transcript can come first, before the gap to the first word is known.
+    { quiet: [audio(1, 100), audio(2, 200)], wait: 100, start: [transcript, audio(5000, 5000)], expected: [5000] },
     // Without timestamps, arrival age decides.
-    { quiet: [audio(1), audio(2)], wait: 5000, start: audio(5000), expected: [5000] },
-    { quiet: [audio(1), audio(2)], wait: 5000, start: { type: "session.output_transcript.delta", delta: "Hi" }, expected: [] },
+    { quiet: [audio(1), audio(2)], wait: 5000, start: [audio(5000)], expected: [5000] },
+    { quiet: [audio(1), audio(2)], wait: 5000, start: [transcript, audio(5000)], expected: [5000] },
   ];
   for (const { quiet, wait, start, expected } of cases) {
     t.mock.timers.reset();
@@ -494,7 +495,7 @@ test("stale quiet packets are not replayed when a later reply starts", (t) => {
     const fixture = proxyFixture();
     for (const event of quiet) fixture.azure.receive(event);
     t.mock.timers.tick(wait);
-    fixture.azure.receive(start);
+    for (const event of start) fixture.azure.receive(event);
     const sent = fixture.client.sent.filter((event) => event.type === "audio_delta").map((event) => event.audio);
     assert.deepEqual(sent, expected.map(pcm));
     cleanup(fixture);
