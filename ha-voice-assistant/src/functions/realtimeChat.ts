@@ -896,6 +896,11 @@ function stopMicStreaming(keepBackendInput = false): void {
   }
 }
 
+/** Whether a job announced on the current connection has yet to report. */
+export function hasPendingAgentJob(): boolean {
+  return activeAgentJobs.size > 0;
+}
+
 export function stopRealtimeChat(options: { closeAudioOutput?: boolean } = {}): void {
   resolveCurrentTurn();
   // Expiring the command-mic window may leave a long answer queued. Let that

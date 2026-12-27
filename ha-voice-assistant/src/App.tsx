@@ -11,6 +11,7 @@ import {
   prepareRealtimeAudioOutput,
   pauseActiveAgentRun,
   setAsyncAssistantSpeechEndHandler,
+  hasPendingAgentJob,
   setAsyncJobEventHandler,
   setAgentRunPausedHandler,
   setCommandCancelledHandler,
@@ -187,7 +188,8 @@ function App() {
       setIsListening(false);
       setCountdown(null);
       isListeningForWakeWord.current = true;
-      if (!asyncJobStarted) {
+      // A job from an earlier turn may still report on this connection.
+      if (!asyncJobStarted && !hasPendingAgentJob()) {
         stopRealtimeChat();
       }
       if (micReady) playPing(getOutput());

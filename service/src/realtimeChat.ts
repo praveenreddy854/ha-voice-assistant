@@ -719,7 +719,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
         return job.delivery?.session === ws && run?.id === job.jobId && run?.status === "running";
       });
       // Lets the browser tell a long quiet job from a dead connection.
-      if (jobRunning) sendClient({ type: "async_job_running" });
+      // Send directly: this timer may run in an earlier session's delivery scope.
+      if (jobRunning && isClientActive()) activeClientWs?.send(JSON.stringify({ type: "async_job_running" }));
       if (speechActive || delegations.busy || jobRunning) { closeIfIdle(); return; }
       closing = true;
       delegations.dispose();

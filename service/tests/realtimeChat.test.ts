@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
@@ -664,4 +665,43 @@ test("a voice job replaced by another voice job does not drop its replacement", 
   first.onCancelled();
   assert.ok(!fixture.client.sent.some((event) => event.type === "async_job_dropped"));
   cleanup(fixture);
+});
+
+test("a resumed job finishing keeps another job's signals on the current browser", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const runs: Message = { tv: { id: "tv-job", domain: "tv", status: "paused" } };
+  let inOriginalScope!: (callback: () => void) => void;
+  const fixture = proxyFixture(async (request, _instructions, _tools, execute) => {
+    if (request.command === "Open Netflix") {
+      await execute("start_tv_agent", { prompt: "Open Netflix" });
+      inOriginalScope = AsyncLocalStorage.snapshot();
+    } else {
+      await execute("control_active_run", { action: "continue" });
+      await execute("execute_home_assistant_command", { command: "Turn on the lamp" });
+    }
+    return "On it.";
+  }, {
+    getActiveRun: (domain = "tv") => runs[domain],
+    resumeActiveRun: () => { runs.tv.status = "running"; return runs.tv; },
+    startActiveRun: () => { runs.home_assistant = { id: "ha-job", status: "running" }; return { jobId: "ha-job" }; },
+  });
+  const say = async (session: ReturnType<typeof fixture.connect>, text: string) => {
+    session.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+    session.client.receive({ type: "input_end" });
+  };
+  await say(fixture, "Open Netflix");
+  t.mock.timers.tick(5000);
+  fixture.azure.emit("close");
+  const next = fixture.connect();
+  await say(next, "Continue, and turn on the lamp");
+  inOriginalScope(() => fixture.getTvCallbacks().onComplete("Netflix is open"));
+  runs.tv = undefined;
+  next.client.sent = [];
+  // A real timer keeps the scope it was set in; a mock timer uses the ticker's.
+  inOriginalScope(() => { t.mock.timers.tick(5000); t.mock.timers.tick(5000); });
+  assert.deepEqual(next.client.sent, [{ type: "async_job_running" }, { type: "async_job_running" }]);
+  next.client.emit("close");
+  next.azure.emit("close");
 });

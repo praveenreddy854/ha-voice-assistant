@@ -12,9 +12,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-test("a bare wake waits for real input, then a failed capture rearms wake recognition", async () => {
+async function startAssistant(getUserMedia: unknown) {
   vi.useFakeTimers();
   let wake!: Recognition;
+  const sockets: Socket[] = [];
   class Recognition {
     onresult?: (event: unknown) => void;
     onstart?: () => void;
@@ -30,6 +31,7 @@ test("a bare wake waits for real input, then a failed capture rearms wake recogn
     close = vi.fn();
     onmessage?: (event: { data: string }) => void;
     constructor() {
+      sockets.push(this);
       queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: "session_ready" }) }));
     }
   }
@@ -42,10 +44,6 @@ test("a bare wake waits for real input, then a failed capture rearms wake recogn
     createGain() { return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }; }
     async close() {}
   }
-  const track = Object.assign(new EventTarget(), { readyState: "live", stop: vi.fn() });
-  const getUserMedia = vi.fn().mockResolvedValueOnce({
-    active: true, getAudioTracks: () => [track], getTracks: () => [track],
-  }).mockRejectedValue(new DOMException("Disconnected", "NotFoundError"));
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
   vi.stubGlobal("SpeechRecognition", Recognition);
   vi.stubGlobal("WebSocket", Socket);
@@ -53,9 +51,24 @@ test("a bare wake waits for real input, then a failed capture rearms wake recogn
   vi.stubGlobal("AudioContext", Context);
   const { unmount } = render(<App />);
   await act(async () => { fireEvent.click(screen.getByText("Start Voice Assistant")); });
-  const original = wake;
-  const result = Object.assign([{ transcript: "Hey Assistant?" }], { isFinal: true });
-  await act(async () => { wake.onresult?.({ results: [result], resultIndex: 0 }); });
+  const wakeUp = () => act(async () => {
+    const result = Object.assign([{ transcript: "Hey Assistant?" }], { isFinal: true });
+    wake.onresult?.({ results: [result], resultIndex: 0 });
+  });
+  return { unmount, send, processor, sockets, wakeUp, currentWake: () => wake };
+}
+
+function microphone() {
+  const track = Object.assign(new EventTarget(), { readyState: "live", stop: vi.fn() });
+  return { track, stream: { active: true, getAudioTracks: () => [track], getTracks: () => [track] } };
+}
+
+test("a bare wake waits for real input, then a failed capture rearms wake recognition", async () => {
+  const { track, stream } = microphone();
+  const { unmount, send, processor, wakeUp, currentWake } = await startAssistant(vi.fn().mockResolvedValueOnce(stream)
+    .mockRejectedValue(new DOMException("Disconnected", "NotFoundError")));
+  const original = currentWake();
+  await wakeUp();
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
   expect(send.mock.calls.some(([raw]) => JSON.parse(raw).type === "user_text")).toBe(false);
   expect(playPing).not.toHaveBeenCalled();
@@ -66,7 +79,42 @@ test("a bare wake waits for real input, then a failed capture rearms wake recogn
   expect(screen.getByText(/Listening for commands/)).toBeVisible();
   await act(async () => { track.dispatchEvent(new Event("ended")); });
   expect(track.stop).toHaveBeenCalledOnce();
-  expect(wake).not.toBe(original);
+  expect(currentWake()).not.toBe(original);
   expect(screen.getByText("Listening for wake word...")).toBeVisible();
+  unmount();
+});
+
+test("a second long job can still report after the first job's follow-up turn ends", async () => {
+  const { unmount, processor, sockets, wakeUp } = await startAssistant(vi.fn(async () => microphone().stream));
+  const receive = (message: Record<string, unknown>) => sockets[0].onmessage?.({ data: JSON.stringify(message) });
+  const runQuietly = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) await act(async () => {
+      processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(16) } });
+      if (i % 5 === 0) receive({ type: "async_job_running" });
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+  };
+  await wakeUp();
+  await runQuietly(2);
+  await act(async () => {
+    receive({ type: "async_job_started", domain: "tv" });
+    receive({ type: "async_job_started", domain: "home_assistant" });
+  });
+  await runQuietly(125);
+  expect(screen.getByText("Listening for wake word...")).toBeVisible();
+  await act(async () => { receive({ type: "async_job_finished", domain: "tv", status: "completed" }); });
+  await runQuietly(2);
+  expect(screen.getByText(/Listening for commands/)).toBeVisible();
+  await act(async () => {
+    receive({ type: "transcript_delta", text: "Done." });
+    receive({ type: "response_done", fullText: "Done." });
+  });
+  await runQuietly(125);
+  expect(screen.getByText("Listening for wake word...")).toBeVisible();
+  expect(sockets[0].close).not.toHaveBeenCalled();
+  await act(async () => { receive({ type: "async_job_finished", domain: "home_assistant", status: "completed" }); });
+  await runQuietly(2);
+  expect(screen.getByText(/Listening for commands/)).toBeVisible();
+  expect(sockets).toHaveLength(1);
   unmount();
 });
