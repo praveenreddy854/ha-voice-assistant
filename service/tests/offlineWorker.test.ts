@@ -59,8 +59,14 @@ test("worker runs and persists the selected simulated adapter with isolated per-
     },
   }));
   let judgeCalls = 0;
+  const checked: string[] = [];
   globalThis.fetch = async (url, init) => {
-    const packet = JSON.parse(messageText(readModelRequest(url, init), "user")) as { evidencePacket: Assessment };
+    const request = readModelRequest(url, init), text = messageText(request, "user");
+    if (text === "Reply OK.") {
+      checked.push((request as typeof request & { model: string }).model);
+      return Response.json({ id: "check", created_at: 1, model: "test", output: [], usage: { input_tokens: 1, output_tokens: 1 } });
+    }
+    const packet = JSON.parse(text) as { evidencePacket: Assessment };
     assert.equal(packet.evidencePacket.agentId, "scheduled_task");
     judgeCalls++;
     return judged(packet.evidencePacket);
@@ -73,6 +79,7 @@ test("worker runs and persists the selected simulated adapter with isolated per-
   await runWorker(job, store);
   assert.equal(create.mock.callCount(), 1);
   assert.equal(judgeCalls, 1);
+  assert.deepEqual(checked, [MODEL_CATALOG.offlineJudge.model, "assessed-deployment"]);
   assert.equal(job.status, "completed");
   const runs = await store.list<EvalRun>("runs");
   assert.equal(runs.length, 1);
