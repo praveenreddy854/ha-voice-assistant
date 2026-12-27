@@ -753,3 +753,48 @@ test("a session cannot pause a job that reports elsewhere", () => {
   assert.equal(run.status, "running");
   cleanup(fixture);
 });
+
+for (const tool of ["control_active_run", "control_tv_agent"]) for (const action of ["stop", "continue", "change"]) {
+  test(`${tool} ${action} leaves a job alone if it replaced the intended one mid-request`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let run: Message = { id: "voice-job", domain: "tv", status: "paused" };
+    const touched: string[] = [];
+    const touch = () => { touched.push(run.id); return run; };
+    const results: Message[] = [];
+    const fixture = proxyFixture(async (_request, _instructions, _tools, execute) => {
+      run = { id: "shortcut-job", domain: "tv", status: "paused" };
+      results.push(JSON.parse(await execute(tool, { action, prompt: "Open YouTube" })));
+      return "It changed.";
+    }, { getActiveRun: () => run, cancelActiveRun: touch, resumeActiveRun: touch });
+    fixture.client.receive({ type: "user_text", text: action });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(results.length, 1);
+    assert.equal(results[0].success, false);
+    assert.match(results[0].message, /no longer active/);
+    assert.deepEqual(touched, []);
+    assert.ok(!fixture.client.sent.some((event) => event.type.startsWith("async_job")));
+    cleanup(fixture);
+  });
+}
+
+test("stopping still works for the intended job and for one the same request started", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let run: Message | null = { id: "voice-job", domain: "tv", status: "running" };
+  const stopped: string[] = [];
+  const fixture = proxyFixture(async (request, _instructions, _tools, execute) => {
+    if (request.command === "start and stop") {
+      await execute("start_tv_agent", { prompt: "Open Netflix" });
+      run = { id: "tv-job", domain: "tv", status: "running" };
+    }
+    await execute("control_active_run", { action: "stop" });
+    return "Done.";
+  }, { getActiveRun: () => run, cancelActiveRun: () => { const old = run!; stopped.push(old.id); run = null; return old; } });
+  for (const text of ["stop", "start and stop"]) {
+    fixture.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(stopped, ["voice-job", "tv-job"]);
+  cleanup(fixture);
+});

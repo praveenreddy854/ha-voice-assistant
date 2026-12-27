@@ -21,6 +21,7 @@ import {
   ActiveRunDomain,
   cancelActiveRun,
   getActiveRun,
+  type ActiveRunSnapshot,
   pauseActiveRun,
   resumeActiveRun,
   startActiveRun,
@@ -52,6 +53,9 @@ let fullTranscript = "";
 let pendingFollowUp = false;
 interface VoiceDelivery {
   session: WebSocket;
+  // The jobs this request could refer to, as they were when it began.
+  run: ActiveRunSnapshot | null;
+  tvRun: ActiveRunSnapshot | null;
   client(payload: JsonRecord): void;
   speak(content: string): void;
 }
@@ -405,7 +409,18 @@ function controlActiveRun(
           : "Unsupported active-run action.",
     });
   }
-  const activeRun = requiredDomain ? getActiveRun(requiredDomain) : followUpRun();
+  const request = voiceDelivery.getStore();
+  const target = requiredDomain === "tv" ? request?.tvRun : request?.run;
+  const activeRun = getActiveRun(target?.domain ?? requiredDomain);
+  const ownJob = activeRun ? voiceJobs.get(activeRun.domain) : undefined;
+  const startedByRequest = ownJob?.delivery === request && ownJob?.jobId === activeRun?.id;
+  // A Shortcut or another browser may have replaced the job in the meantime.
+  if (request && activeRun && activeRun.id !== target?.id && !startedByRequest) {
+    return JSON.stringify({
+      success: false,
+      message: "The job this request refers to is no longer active. A different job is running and was left unchanged. Tell the user.",
+    });
+  }
   const runDescription = requiredDomain === "tv" ? "TV job" : "active run";
 
   if (!activeRun) {
@@ -759,6 +774,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       scopes.set(request.delegationId, scope);
       const delivery: VoiceDelivery = {
         session: ws,
+        run: followUpRun(),
+        tvRun: getActiveRun("tv"),
         client: (payload) => {
           if (current() && !closing && activeClientWs?.readyState === WebSocket.OPEN) activeClientWs.send(JSON.stringify(payload));
         },
@@ -767,8 +784,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
           else append(content, request.delegationId);
         },
       };
-      const activeRun = followUpRun();
-      const runtime = buildRealtimeTurnInstructions({ activeRun });
+      const runtime = buildRealtimeTurnInstructions({ activeRun: delivery.run });
       return voiceDelivery.run(delivery, () => runLiveVoiceAgent(request, `${REALTIME_INSTRUCTIONS}\n${runtime}`, REALTIME_TOOLS as LiveVoiceTool[], executeRealtimeTool));
     },
   });

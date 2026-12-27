@@ -79,7 +79,8 @@ turn and session open. After 90 quiet seconds the browser resumes wake detection
 if the backend is still signalling a running job, it keeps the connection so the
 result can still be spoken, and drops it after 15 seconds without a signal.
 A wake phrase pauses the newest job still running for that connection, by its exact
-ID, and the follow-up applies to that job. Runs are shared: the backend does not authenticate callers,
+ID, and the follow-up applies to that job. If another job replaces it before the
+follow-up is carried out, the replacement is left alone. Runs are shared: the backend does not authenticate callers,
 so any browser that can reach it can resume a voice job and hear its result. This
 is a grouping heuristic, not an authoritative model or speech-completion event. The browser waits for buffered
 audio to drain before completing that response and ignores completion callbacks
