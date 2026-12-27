@@ -12,7 +12,12 @@ Apply these criteria when reviewing pull requests.
 
 - **Ready to approve** when the available evidence supports the intended behavior and no material defect remains. If GitHub permits approval, approve without waiting for separate human confirmation. Keep optional suggestions and rollout checks non-blocking.
 - **Changes recommended** when you have high confidence in a material defect. Identify the affected code, a realistic trigger, expected and actual behavior, and a minimal fix or test. Report the defect directly so the author can address it.
-- **Needs a closer look** for a disputed blocker only when a specific, high-confidence defect remains and the author or coding agent presses for approval despite it. Explain why their evidence does not resolve the defect and what a maintainer needs to decide. A request to re-review a fix is routine.
+
+Always finish with one of these two outcomes. No separate human reviewer is available, so do not use **Needs a closer look** or defer a decision to a human or maintainer.
+
+- When something is uncertain, settle it yourself: trace the code, its callers, and its tests. If that shows a material defect, recommend changes and report it as an inline comment. If it does not, approve and state what you could not verify.
+- An open question, a hypothetical, or a change that is merely complex is not a defect and does not withhold approval.
+- When an author disputes a finding, weigh their evidence and either retire the finding or keep it under **Changes recommended** with the reason it still stands.
 
 Respect required reviews and repository rules. Never claim an approval you did not submit or verification you did not perform.
 
