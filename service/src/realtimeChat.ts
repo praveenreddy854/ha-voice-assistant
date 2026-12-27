@@ -673,6 +673,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
   let userTranscriptTimer: NodeJS.Timeout | undefined;
   let latestUsage: unknown;
   let speechActive = false;
+  // Only jobs started or resumed here can still speak their result here.
+  const jobDomains = new Set<ActiveRunDomain>();
   const leadingAudio: { at: number; packet: JsonRecord }[] = [];
   const announcedDelegations = new Set<string>();
   // Conversation context belongs to the connected browser, which restores its
@@ -689,7 +691,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
     if (!inputMuted) return;
     closeTimer = setTimeout(() => {
       if (!current()) return;
-      if (speechActive || delegations.busy || getActiveRun()?.status === "running") { closeIfIdle(); return; }
+      const jobRunning = [...jobDomains].some((domain) => getActiveRun(domain)?.status === "running");
+      if (speechActive || delegations.busy || jobRunning) { closeIfIdle(); return; }
       closing = true;
       delegations.dispose();
       send({ type: "session.close" });
@@ -719,6 +722,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       scopes.set(request.delegationId, scope);
       const delivery: VoiceDelivery = {
         client: (payload) => {
+          if (payload.type === "async_job_started") jobDomains.add(payload.domain as ActiveRunDomain);
           if (current() && !closing && activeClientWs?.readyState === WebSocket.OPEN) activeClientWs.send(JSON.stringify(payload));
         },
         speak: (content) => {

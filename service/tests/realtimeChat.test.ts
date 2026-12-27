@@ -7,7 +7,7 @@ const requireModule = createRequire(__filename);
 type Message = Record<string, any>;
 
 /** Exercise the proxy's real event handlers without Azure or household devices. */
-function proxyFixture(run = async (..._args: any[]): Promise<string> => "Done.") {
+function proxyFixture(run = async (..._args: any[]): Promise<string> => "Done.", activeRuns: Message = {}) {
   class Socket extends EventEmitter {
     static OPEN = 1;
     static CONNECTING = 0;
@@ -32,7 +32,7 @@ function proxyFixture(run = async (..._args: any[]): Promise<string> => "Done.")
     "../src/config": { AI_MODEL_LIVE: "test-live", AI_MODEL_ADVANCED: "test-advanced", GPT_LIVE_VOICE: "marin",
       foundryConnectionFor: (model: string) => ({ hostname: `${model}.openai.azure.com`, apiKey: `${model}-key` }) },
     "../src/tvJobManager": { startTvAgentJob: (_prompt: string, callbacks: Message) => { tvCallbacks = callbacks; return { jobId: "tv-job" }; } },
-    "../src/activeRunManager": { getActiveRun: () => undefined },
+    "../src/activeRunManager": { getActiveRun: () => undefined, ...activeRuns },
     "../src/tracing": { getTracer: () => ({ startSpan: () => ({ setAttribute() {}, end() {} }) }) },
     "../src/memory": { getPromptMemoryContext: async () => "", recordMemoryInteraction() {} },
     "../src/assistantCapabilities": {},
@@ -532,6 +532,37 @@ test("a job result queued just before the idle close gets time to be spoken", as
   assert.equal(azure.sent.at(-1)?.type, "session.commentary.append");
   t.mock.timers.tick(4900);
   assert.equal(closed(), false);
+  t.mock.timers.tick(100);
+  assert.equal(closed(), true);
+  cleanup(fixture);
+});
+
+test("a paused job does not hide another running job from the idle close", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const runs: Message = { tv: { status: "paused" }, home_assistant: { status: "running" } };
+  let job: Message = {};
+  const fixture = proxyFixture(async (_request, _instructions, _tools, execute) => {
+    await execute("execute_home_assistant_command", { command: "Turn on the lamp" });
+    await execute("start_tv_agent", { prompt: "Open Netflix" });
+    return "On it.";
+  }, {
+    getActiveRun: (domain = "tv") => runs[domain], // The newest run is the paused TV job.
+    startActiveRun: (options: Message) => { job = options; return { jobId: "ha-job" }; },
+  });
+  const { client, azure } = fixture;
+  const closed = () => azure.sent.some((event) => event.type === "session.close");
+  client.receive({ type: "user_text", text: "Turn on the lamp and open Netflix" });
+  t.mock.timers.tick(800);
+  await new Promise((resolve) => setImmediate(resolve));
+  client.receive({ type: "input_end" });
+  for (let i = 0; i < 4; i++) t.mock.timers.tick(5000);
+  assert.equal(closed(), false);
+  runs.home_assistant = undefined;
+  job.onComplete({ message: "The lamp is on" }, { id: "ha-job", prompt: "Turn on the lamp" });
+  assert.equal(azure.sent.at(-1)?.type, "session.commentary.append");
+  t.mock.timers.tick(4900);
+  assert.equal(closed(), false);
+  // The paused job alone does not hold the session.
   t.mock.timers.tick(100);
   assert.equal(closed(), true);
   cleanup(fixture);
