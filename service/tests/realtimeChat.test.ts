@@ -639,6 +639,7 @@ test("a Shortcut job that replaces a voice job does not hold the muted session o
   client.receive({ type: "input_end" });
   for (let i = 0; i < 3; i++) t.mock.timers.tick(5000);
   assert.equal(closed(), false);
+  assert.equal(client.sent.filter((event) => event.type === "async_job_running").length, 3);
   run = { id: "shortcut-job", domain: "tv", status: "running" };
   fixture.getTvCallbacks().onCancelled();
   assert.deepEqual(client.sent.at(-1), { type: "async_job_dropped", domain: "tv", jobId: "tv-job" });

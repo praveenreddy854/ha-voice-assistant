@@ -986,3 +986,26 @@ test("a job dropped after the mic cutoff ends the turn without waiting for a res
   expect(resolved).toBe(true);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+for (const alive of [true, false]) test(`a job quiet for 90 seconds ${alive ? "keeps its connection and still reports" : "on a dead connection resets it"}`, async () => {
+  const onJob = vi.fn();
+  chat.setAsyncJobEventHandler(onJob);
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; }, () => { resolved = true; });
+  receive({ type: "async_job_started", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(30000);
+  const socket = FakeWebSocket.instances[0];
+  for (let i = 0; i < 17; i++) {
+    await vi.advanceTimersByTimeAsync(5000);
+    if (alive) receive({ type: "async_job_running" });
+  }
+  expect(resolved).toBe(false);
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(resolved).toBe(true);
+  if (alive) {
+    receive({ type: "async_job_finished", domain: "tv", status: "completed" });
+    expect(onJob).toHaveBeenCalledExactlyOnceWith({ kind: "completed", domain: "tv" });
+  } else expect(socket.onmessage).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});

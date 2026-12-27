@@ -718,6 +718,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
         const run = getActiveRun(domain);
         return job.delivery?.session === ws && run?.id === job.jobId && run?.status === "running";
       });
+      // Lets the browser tell a long quiet job from a dead connection.
+      if (jobRunning) sendClient({ type: "async_job_running" });
       if (speechActive || delegations.busy || jobRunning) { closeIfIdle(); return; }
       closing = true;
       delegations.dispose();

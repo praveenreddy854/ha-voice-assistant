@@ -114,6 +114,7 @@ let assistantResponsePending = false;
 let responseActivityVersion = 0;
 const pendingAssistantWork = new Set<string>();
 const activeAgentJobs = new Set<string>();
+let jobSignalAt = -Infinity;
 let audioChunksInResponse = 0;
 let loggedAudioDeltaForResponse = false;
 let listeningWindowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -123,6 +124,7 @@ const SAMPLE_RATE = 24000;
 const LISTENING_WINDOW_MS = 30000;
 const REPLY_ONSET_MS = 1000;
 const RESULT_GRACE_MS = 2000;
+const JOB_SIGNAL_MS = 15_000; // The backend signals about every five seconds.
 
 interface RealtimeVoiceTurnOptions {
   /** Once the warmup has finished and the first frame has been sent. */
@@ -247,6 +249,12 @@ function watchExpiredTurn(): void {
   if (currentMode !== "voice" || !listeningWindowExpired) return;
   const tailMs = Math.max(0, nextPlayTime - (activeAudioCtx?.currentTime ?? 0)) * 1000;
   replyTimer = setTimeout(() => {
+    // A long quiet job can still report on this connection. Release wake
+    // detection now; its result reopens a turn when it arrives.
+    if (activeAgentJobs.size > 0 && Date.now() - jobSignalAt < JOB_SIGNAL_MS) {
+      resolveCurrentTurn();
+      return;
+    }
     resetRealtimeSocket();
     failCurrentTurn("Voice response timed out. Please try again.");
   }, tailMs + 90_000);
@@ -571,6 +579,10 @@ function handleMessage(event: MessageEvent): void {
             domain: msg.domain,
           });
         }
+        break;
+
+      case "async_job_running":
+        jobSignalAt = Date.now();
         break;
 
       // Stopped or replaced from elsewhere, so nothing will be spoken for it.
@@ -915,6 +927,7 @@ function resetRealtimeSocket(): void {
   activeSessionReady = false;
   backendInputOpen = false;
   activeAgentJobs.clear();
+  jobSignalAt = -Infinity;
   pendingAssistantWork.clear();
   if (!activeWs) return;
 

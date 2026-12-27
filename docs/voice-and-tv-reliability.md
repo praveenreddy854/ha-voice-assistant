@@ -75,7 +75,9 @@ keeps the turn open until a reply ends and no other starts within two seconds,
 because replies do not say which result they contain. A resumed job reports to the
 session that resumed it, except that a job started by a Shortcut always reports to
 that Shortcut. A voice job cancelled or replaced from elsewhere stops holding the
-turn and session open. Runs are shared: the backend does not authenticate callers,
+turn and session open. After 90 quiet seconds the browser resumes wake detection;
+if the backend is still signalling a running job, it keeps the connection so the
+result can still be spoken. Runs are shared: the backend does not authenticate callers,
 so any browser that can reach it can resume a voice job and hear its result. This
 is a grouping heuristic, not an authoritative model or speech-completion event. The browser waits for buffered
 audio to drain before completing that response and ignores completion callbacks
