@@ -1,0 +1,212 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "my assistant",
+      "modelConfiguration": {
+        "fallbackIntentSensitivity": {
+          "level": "LOW"
+        }
+      },
+      "intents": [
+        {
+          "name": "AssistantCommandIntent",
+          "slots": [
+            {
+              "name": "command",
+              "type": "ASSISTANT_COMMAND"
+            }
+          ],
+          "samples": [
+            "{command}",
+            "please {command}"
+          ]
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        }
+      ],
+      "types": [
+        {
+          "name": "ASSISTANT_COMMAND",
+          "values": [
+            {
+              "name": {
+                "value": "turn on the bathroom light"
+              }
+            },
+            {
+              "name": {
+                "value": "turn off the kitchen lights"
+              }
+            },
+            {
+              "name": {
+                "value": "turn off all the lights"
+              }
+            },
+            {
+              "name": {
+                "value": "dim the bedroom lights to thirty percent"
+              }
+            },
+            {
+              "name": {
+                "value": "set the thermostat to seventy two degrees"
+              }
+            },
+            {
+              "name": {
+                "value": "start the vacuum"
+              }
+            },
+            {
+              "name": {
+                "value": "lock the front door"
+              }
+            },
+            {
+              "name": {
+                "value": "unlock the front door"
+              }
+            },
+            {
+              "name": {
+                "value": "open the garage door"
+              }
+            },
+            {
+              "name": {
+                "value": "close the garage door"
+              }
+            },
+            {
+              "name": {
+                "value": "is the front door locked"
+              }
+            },
+            {
+              "name": {
+                "value": "are any lights on"
+              }
+            },
+            {
+              "name": {
+                "value": "what is the temperature in the living room"
+              }
+            },
+            {
+              "name": {
+                "value": "play the next episode on the living room tv"
+              }
+            },
+            {
+              "name": {
+                "value": "pause the tv"
+              }
+            },
+            {
+              "name": {
+                "value": "turn the volume down on the tv"
+              }
+            },
+            {
+              "name": {
+                "value": "remind me to take out the trash at eight p. m."
+              }
+            },
+            {
+              "name": {
+                "value": "turn off the fan in twenty minutes"
+              }
+            },
+            {
+              "name": {
+                "value": "cancel my reminder for tomorrow"
+              }
+            },
+            {
+              "name": {
+                "value": "what is on my schedule today"
+              }
+            },
+            {
+              "name": {
+                "value": "what is the weather tomorrow"
+              }
+            },
+            {
+              "name": {
+                "value": "who won the game last night"
+              }
+            },
+            {
+              "name": {
+                "value": "remember that i like the lights dim at night"
+              }
+            },
+            {
+              "name": {
+                "value": "tell me a joke"
+              }
+            },
+            {
+              "name": {
+                "value": "the bathroom"
+              }
+            },
+            {
+              "name": {
+                "value": "the one in the bedroom"
+              }
+            },
+            {
+              "name": {
+                "value": "the living room tv"
+              }
+            },
+            {
+              "name": {
+                "value": "tomorrow morning"
+              }
+            },
+            {
+              "name": {
+                "value": "at seven thirty"
+              }
+            },
+            {
+              "name": {
+                "value": "twenty minutes"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
