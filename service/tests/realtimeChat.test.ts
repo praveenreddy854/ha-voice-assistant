@@ -714,7 +714,7 @@ test("a wake pause and its follow-up apply to the job named, not the newest run"
   const fixture = proxyFixture(async (request, prompt, _tools, execute) => {
     instructions.push(prompt);
     if (request.command === "continue") await execute("control_active_run", { action: "continue" });
-    else {
+    else if (request.command.startsWith("Turn on")) {
       await execute("execute_home_assistant_command", { command: "Turn on the lamp" });
       await execute("start_tv_agent", { prompt: "Open Netflix" });
       runs.tv = { id: "tv-job", domain: "tv", prompt: "Open Netflix", status: "paused" };
@@ -743,6 +743,10 @@ test("a wake pause and its follow-up apply to the job named, not the newest run"
   assert.match(instructions[1], /job ha-job is PAUSED/);
   assert.deepEqual(resumed, ["home_assistant"]);
   assert.equal(runs.tv.status, "paused");
+  // Once resumed and finished, it is no longer what a later request is about.
+  runs.home_assistant = undefined;
+  await say("What time is it?");
+  assert.doesNotMatch(instructions[2], /no longer active/);
   cleanup(fixture);
 });
 
@@ -796,5 +800,68 @@ test("stopping still works for the intended job and for one the same request sta
     await new Promise((resolve) => setImmediate(resolve));
   }
   assert.deepEqual(stopped, ["voice-job", "tv-job"]);
+  cleanup(fixture);
+});
+
+test("a follow-up leaves alone a job that replaced the paused one before it began", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let run: Message | null = null;
+  const stopped: string[] = [];
+  const results: Message[] = [];
+  const instructions: string[] = [];
+  const fixture = proxyFixture(async (request, prompt, _tools, execute) => {
+    instructions.push(prompt);
+    if (request.command === "Open Netflix") await execute("start_tv_agent", { prompt: "Open Netflix" });
+    else for (const tool of request.command === "stop" ? ["control_active_run", "control_tv_agent"] : ["control_active_run"]) {
+      results.push(JSON.parse(await execute(tool, { action: "stop" })));
+    }
+    return "Done.";
+  }, {
+    getActiveRun: () => run,
+    pauseActiveRun: () => { run!.status = "paused"; return { ...run }; },
+    cancelActiveRun: () => { const old = run!; stopped.push(old.id); run = null; return old; },
+  });
+  const say = async (text: string) => {
+    fixture.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await say("Open Netflix");
+  run = { id: "tv-job", domain: "tv", status: "running" };
+  fixture.client.receive({ type: "pause_active_agent", domain: "tv", jobId: "tv-job" });
+  assert.equal(run.status, "paused");
+  run = { id: "shortcut-job", domain: "tv", status: "running" };
+  await say("stop");
+  assert.deepEqual(results.map(({ success }) => success), [false, false]);
+  assert.match(instructions[1], /paused is no longer active/);
+  assert.deepEqual(stopped, []);
+  // A later request can still name the job that is running now.
+  await say("stop the TV");
+  assert.deepEqual(stopped, ["shortcut-job"]);
+  cleanup(fixture);
+});
+
+test("a redirect leaves alone a job that appeared in the destination mid-request", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const runs: Message = { home_assistant: { id: "ha-job", domain: "home_assistant", status: "paused" } };
+  const cancelled: string[] = [];
+  const results: Message[] = [];
+  const fixture = proxyFixture(async (request, _instructions, _tools, execute) => {
+    if (request.command === "redirect") runs.tv = { id: "shortcut-job", domain: "tv", status: "running" };
+    results.push(JSON.parse(await execute("control_active_run", { action: "change", domain: "tv", prompt: "Open Netflix" })));
+    return "Done.";
+  }, {
+    getActiveRun: (domain = "home_assistant") => runs[domain],
+    cancelActiveRun: (domain: string) => { cancelled.push(runs[domain].id); return runs[domain]; },
+  });
+  for (const text of ["redirect", "again"]) {
+    fixture.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (text === "redirect") assert.deepEqual([results[0].success, cancelled, fixture.getTvCallbacks()], [false, [], {}]);
+  }
+  // The second request began with that job in place, so it may replace it.
+  assert.equal(results[1].success, true);
+  assert.deepEqual(cancelled, ["ha-job"]);
   cleanup(fixture);
 });

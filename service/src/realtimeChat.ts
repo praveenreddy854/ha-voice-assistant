@@ -53,9 +53,9 @@ let fullTranscript = "";
 let pendingFollowUp = false;
 interface VoiceDelivery {
   session: WebSocket;
-  // The jobs this request could refer to, as they were when it began.
+  // The job this request refers to, and every job it may affect.
   run: ActiveRunSnapshot | null;
-  tvRun: ActiveRunSnapshot | null;
+  runIds: Partial<Record<ActiveRunDomain, string>>;
   client(payload: JsonRecord): void;
   speak(content: string): void;
 }
@@ -231,11 +231,27 @@ function compactMemoryPayload(memory: {
 interface VoiceJob { jobId?: string; delivery?: VoiceDelivery }
 const voiceJobs = new Map<ActiveRunDomain, VoiceJob>();
 // The job a wake phrase just paused. The follow-up is about it, even if another
-// domain has a newer run.
-let pausedJob: { domain: ActiveRunDomain; jobId: string } | undefined;
-function followUpRun() {
-  const run = pausedJob && getActiveRun(pausedJob.domain);
-  return run?.id === pausedJob?.jobId && run?.status === "paused" ? run : getActiveRun();
+// domain has a newer run or another job has since replaced it.
+let pausedJob: ActiveRunSnapshot | undefined;
+function followUpTarget(): { run: ActiveRunSnapshot | null; gone: boolean } {
+  const paused = pausedJob;
+  const run = paused && getActiveRun(paused.domain);
+  if (paused && run?.id !== paused.id) {
+    pausedJob = undefined; // Only this follow-up was about it.
+    return { run: paused, gone: true };
+  }
+  return { run: run?.status === "paused" ? run : getActiveRun(), gone: false };
+}
+const JOB_REPLACED = JSON.stringify({
+  success: false,
+  message: "The job this request refers to is no longer active. A different job is there now and was left unchanged. Tell the user.",
+});
+// A Shortcut or another browser may start a job while a request is processed.
+function appearedDuringRequest(run: ActiveRunSnapshot | null): boolean {
+  const request = voiceDelivery.getStore();
+  if (!request || !run || request.runIds[run.domain] === run.id) return false;
+  const job = voiceJobs.get(run.domain);
+  return job?.delivery !== request || job?.jobId !== run.id;
 }
 function trackVoiceJob(domain: ActiveRunDomain) {
   const job: VoiceJob = { delivery: voiceDelivery.getStore() };
@@ -409,18 +425,8 @@ function controlActiveRun(
           : "Unsupported active-run action.",
     });
   }
-  const request = voiceDelivery.getStore();
-  const target = requiredDomain === "tv" ? request?.tvRun : request?.run;
-  const activeRun = getActiveRun(target?.domain ?? requiredDomain);
-  const ownJob = activeRun ? voiceJobs.get(activeRun.domain) : undefined;
-  const startedByRequest = ownJob?.delivery === request && ownJob?.jobId === activeRun?.id;
-  // A Shortcut or another browser may have replaced the job in the meantime.
-  if (request && activeRun && activeRun.id !== target?.id && !startedByRequest) {
-    return JSON.stringify({
-      success: false,
-      message: "The job this request refers to is no longer active. A different job is running and was left unchanged. Tell the user.",
-    });
-  }
+  const activeRun = getActiveRun(requiredDomain ?? voiceDelivery.getStore()?.run?.domain);
+  if (appearedDuringRequest(activeRun)) return JOB_REPLACED;
   const runDescription = requiredDomain === "tv" ? "TV job" : "active run";
 
   if (!activeRun) {
@@ -459,6 +465,7 @@ function controlActiveRun(
         message: `There is no paused ${runDescription} to continue.`,
       });
     }
+    if (pausedJob?.id === resumed.id) pausedJob = undefined;
     const job = voiceJobs.get(resumed.domain);
     if (job?.jobId === resumed.id) {
       job.delivery = voiceDelivery.getStore();
@@ -487,6 +494,7 @@ function controlActiveRun(
         message: `There is no ${runDescription} to stop.`,
       });
     }
+    if (pausedJob?.id === stopped.id) pausedJob = undefined;
     sendClient({
       type: "async_job_finished",
       domain: stopped.domain,
@@ -522,6 +530,7 @@ function controlActiveRun(
         ? args.domain
         : activeRun.domain;
     const replacementDomain = requiredDomain ?? requestedDomain;
+    if (appearedDuringRequest(getActiveRun(replacementDomain))) return JOB_REPLACED;
     const started = startReplacementRun(
       replacementDomain,
       prompt,
@@ -772,10 +781,14 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
     run: (request) => {
       const scope = { pending: true, speech: [] as string[] };
       scopes.set(request.delegationId, scope);
+      const target = followUpTarget();
+      const runIds: VoiceDelivery["runIds"] = {};
+      for (const domain of ["tv", "scheduled_task", "home_assistant"] as const) runIds[domain] = getActiveRun(domain)?.id;
+      if (target.gone && target.run) runIds[target.run.domain] = target.run.id;
       const delivery: VoiceDelivery = {
         session: ws,
-        run: followUpRun(),
-        tvRun: getActiveRun("tv"),
+        run: target.run,
+        runIds,
         client: (payload) => {
           if (current() && !closing && activeClientWs?.readyState === WebSocket.OPEN) activeClientWs.send(JSON.stringify(payload));
         },
@@ -784,7 +797,9 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
           else append(content, request.delegationId);
         },
       };
-      const runtime = buildRealtimeTurnInstructions({ activeRun: delivery.run });
+      const runtime = target.gone
+        ? "Runtime state: The job the user paused is no longer active. If this message is about that job, say so and do not control a different one."
+        : buildRealtimeTurnInstructions({ activeRun: target.run });
       return voiceDelivery.run(delivery, () => runLiveVoiceAgent(request, `${REALTIME_INSTRUCTIONS}\n${runtime}`, REALTIME_TOOLS as LiveVoiceTool[], executeRealtimeTool));
     },
   });
@@ -980,7 +995,7 @@ export function setupRealtimeChatProxy(server: http.Server): void {
             active?.id === msg.jobId && active?.status === "running";
           const run = owned ? pauseActiveRun(domain) : undefined;
           if (run) {
-            pausedJob = { domain: run.domain, jobId: run.id };
+            pausedJob = run;
             sendClient({ type: "agent_run_paused", domain: run.domain, jobId: run.id });
             appendLiveContext("session.thinking.append", `The user paused ${run.domain} job ${run.id}. Wait for their follow-up decision.`);
           }
