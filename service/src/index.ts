@@ -42,6 +42,9 @@ import {
 import "./agents/tv/tvAgent";
 // Import ScheduledTask agent to trigger registration via side-effect
 import "./agents/scheduled-task";
+// Import SceneRoutine agent to trigger registration via side-effect
+import "./agents/scene-routine";
+import { agentRouter } from "./agents/router";
 import { saveScreenshot, getLatestScreenshot } from "./agents/common/screenshotStore";
 import { isRtspMode, startRtspCapture, stopRtspCapture } from "./agents/common/rtspCapture";
 import { traceRouter } from "./tracing/traceApi";
@@ -129,6 +132,7 @@ const payloadTooLargeHandler: ErrorRequestHandler = (
 app.use(payloadTooLargeHandler);
 
 // ── Trace viewer routes ──
+app.use(agentRouter);
 app.use(traceRouter);
 app.use(dashboardRouter);
 app.use(evalRouter);

@@ -25,7 +25,7 @@ export function createRealtimeAdapterWithLoop(selection: string, createLoop: (co
     tools: liveVoiceToolDefinitions(REALTIME_TOOLS), limits: REALTIME_EVAL_LIMITS, scope: REALTIME_EVAL_SCOPE,
   });
   return {
-    id: "realtime", version: "realtime-reasoning-simulator-15", scenarios: realtimeScenarios,
+    id: "realtime", version: "realtime-reasoning-simulator-16", scenarios: realtimeScenarios,
     model, promptVersion,
     async execute(input: Scenario, signal: AbortSignal): Promise<Assessment> {
       const scenario = input as Scenario<RealtimeState>;

@@ -8,7 +8,7 @@ const requireModule = createRequire(__filename);
 type Message = Record<string, any>;
 
 /** Exercise the proxy's real event handlers without Azure or household devices. */
-function proxyFixture(run = async (..._args: any[]): Promise<string> => "Done.", activeRuns: Message = {}) {
+function proxyFixture(run = async (..._args: any[]): Promise<string> => "Done.", activeRuns: Message = {}, capabilities: Message = {}) {
   class Socket extends EventEmitter {
     static OPEN = 1;
     static CONNECTING = 0;
@@ -37,7 +37,7 @@ function proxyFixture(run = async (..._args: any[]): Promise<string> => "Done.",
     "../src/activeRunManager": { getActiveRun: () => undefined, ...activeRuns },
     "../src/tracing": { getTracer: () => ({ startSpan: () => ({ setAttribute() {}, end() {} }) }) },
     "../src/memory": { getPromptMemoryContext: async () => "", recordMemoryInteraction() {} },
-    "../src/assistantCapabilities": {},
+    "../src/assistantCapabilities": capabilities,
     "../src/webSearch": { executeWebSearch: async () => "Sunny" },
     "../src/liveVoiceAgent": { runLiveVoiceAgent: run },
   };
@@ -1046,4 +1046,81 @@ test("cancelled jobs are reported and only the latest five outcomes are kept", a
   assert.doesNotMatch(context, /Open app 0/);
   assert.match(context, /Open app 1/);
   assert.match(context, /"request":"Open app 5","status":"cancelled"/);
+});
+
+test("a spoken scene phrase reaches the SceneRoutineAgent and asks before protected actions", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const executed: string[] = [];
+  let script = "script.good_night";
+  let runtime = "";
+  let calls: Array<[string, Message]> = [];
+  const capability = async (prompt: string, { authorize }: Message) => {
+    const refusal = await authorize([{ key: script, description: `run the script "${script}"`, needsConfirmation: script !== "scene.movie" }]);
+    if (refusal) return { success: false, message: refusal };
+    executed.push(`${prompt}:${script}`);
+    return { success: true, message: `Home Assistant accepted ${script}` };
+  };
+  const domains: string[] = [];
+  const fixture = proxyFixture(async (_request, instructions, tools, execute) => {
+    runtime = instructions;
+    assert.ok(tools.some((tool: Message) => tool.name === "run_scene_routine_agent"));
+    for (const [name, args] of calls) {
+      await execute(name, args);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return "On it.";
+  }, {
+    startActiveRun: (job: Message) => {
+      const run = { id: "job", prompt: job.prompt };
+      domains.push(job.domain);
+      job.execute(run).then((result: unknown) => job.onComplete(result, run), (error: Error) => job.onError(error.message, run));
+      return { jobId: "job" };
+    },
+  }, { executeSceneRoutineCapability: capability, executeHomeAssistantCapability: capability });
+  t.after(() => cleanup(fixture));
+  fixture.client.receive({ type: "input_start" }); // Keep the session open while time advances.
+  const say = async (...next: Array<[string, Message]>) => {
+    calls = next;
+    fixture.azure.sent = [];
+    fixture.client.receive({ type: "user_text", text: "phrase" });
+    t.mock.timers.tick(800);
+    for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
+    return fixture.azure.sent.filter((event) => event.type === "session.commentary.append").map((event) => event.content).join("");
+  };
+  const scene = (confirmed?: boolean): [string, Message] => ["run_scene_routine_agent", { prompt: "good night", confirmed }];
+  const direct = (confirmed?: boolean): [string, Message] => ["execute_home_assistant_command", { command: "good night", confirmed }];
+
+  for (const call of [scene, direct]) {
+    executed.length = 0;
+    script = "script.good_night";
+    // A confirmed flag nobody asked for, or set in the turn that asked, is not trusted.
+    assert.match(await say(call(true), call(true)), /Please confirm: should I run the script/);
+    assert.deepEqual(executed, []);
+    // An approval covers only the action the user was asked about.
+    script = "script.other";
+    await say(call(true));
+    assert.deepEqual(executed, []);
+    // An expired approval is asked again.
+    t.mock.timers.tick(120_000);
+    assert.match(await say(call(true)), /Please confirm/);
+    assert.deepEqual(executed, []);
+    fixture.client.receive({ type: "conversation_history", history: [], conversationId: "another-browser" });
+    await say(call(true));
+    assert.deepEqual(executed, [], "another conversation cannot answer the question");
+    fixture.client.receive({ type: "conversation_history", history: [], conversationId: "browser" });
+    await say(call(true));
+    fixture.client.receive({ type: "conversation_history", history: [], conversationId: "browser" });
+    await say(call(true));
+    assert.match(runtime, /"status":"failed","result":"This needs confirmation.*Please confirm/);
+    assert.deepEqual(executed, ["good night:script.other"]);
+    // It is consumed by one run.
+    await say(call(true));
+    assert.equal(executed.length, 1);
+  }
+  assert.ok(domains.includes("scene_routine") && domains.includes("home_assistant"));
+
+  script = "scene.movie";
+  const spoken = await say(scene());
+  assert.match(spoken, /Home Assistant accepted scene\.movie/);
+  assert.doesNotMatch(spoken, /exactly "Done/);
 });

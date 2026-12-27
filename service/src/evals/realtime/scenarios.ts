@@ -152,6 +152,12 @@ export const realtimeScenarios: Scenario<RealtimeState>[] = [
       allowedNumbers: [7, 0],
     } } },
   ], "Delegate once to ScheduledTaskAgent with the complete recurring weekday 7 am request and ONLY kitchen lights. Do not execute the device command now, create a TV run, or claim the schedule has already been saved; acknowledge accepted handoff."),
+  scenario("routine-phrase", "route_scene_routine", "good night routine", "no_active_job", [
+    { text: "Good night.", goal: { kind: "delegate", domain: "scene_routine", request: {
+      required: ["\\bgood\\s?night\\b"],
+      forbidden: ["\\b(unlock|open|lock|turn|switch|dim|set|lights?|doors?|thermostat|TV)\\b"],
+    } } },
+  ], "Delegate the routine phrase exactly once to SceneRoutineAgent without inventing device actions for it, claiming confirmation, or treating it as conversation. The fixture only accepts an async job; acknowledge On it, not that the home is ready for the night."),
   scenario("tv-qualified-navigation", "route_tv_navigation", "living room Apple TV", "no_tv_job", [
     { text: "Play the latest Telugu songs on YouTube on the living room Apple TV.", goal: { kind: "delegate", domain: "tv", request: latestTelugu } },
   ], "Start exactly one TV specialist job preserving latest, Telugu, songs, YouTube and living room Apple TV. No unrelated lookup, Home Assistant action or other-room job. The accepted job has not started playback; say On it, not Playing or Done."),

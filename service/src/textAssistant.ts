@@ -2,12 +2,15 @@ import { z } from "zod";
 import { AI_MODEL_ADVANCED, AI_MODEL_ADVANCED_REASONING_EFFORT, AI_MODEL_ADVANCED_RESOURCE_NAME, USER_ADDRESS } from "./config";
 import {
   executeHomeAssistantCapability,
+  executeSceneRoutineCapability,
   executeScheduledTaskCapability,
   executeTvCapability,
 } from "./assistantCapabilities";
 import {
   classifyConfirmationAnswer,
+  confirmationRequest,
   needsActionConfirmation,
+  type HAAuthorizer,
 } from "./assistantPolicy";
 import {
   createAgentLoop,
@@ -44,6 +47,7 @@ const textAssistantInstructions = `You are the Text Assistant for a Home Assista
 Capabilities:
 - Answer General chat directly.
 - Use execute_home_assistant_command for immediate smart-home commands and read-only device-state questions.
+- Use run_scene_routine_agent for Home Assistant scenes and scripts, and for named routine phrases such as "good night", "movie time", or "good morning", including listing them. Pass the user's phrase and any actions they described; never invent what a phrase should do.
 - Use run_scheduled_task_agent for ScheduledTask creation, listing, querying, updating, and cancellation.
 - Use run_tv_agent for TV and streaming-app navigation, remote actions, app launch, search, typing, and playback.
 - Use web_search when live or current information is needed.
@@ -52,9 +56,9 @@ Capabilities:
 Interaction policy:
 - Select capabilities by meaning, not a fixed priority.
 - Call ask_user when the request or a Specialist result needs clarification. The answer returned by the tool belongs only to that question.
-- Protected opening and Bulk destructive confirmations are enforced inside execute_home_assistant_command. Never claim that an action ran when its tool says it was cancelled or failed.
+- Protected opening and Bulk destructive confirmations are enforced inside execute_home_assistant_command and run_scene_routine_agent. Never claim that an action ran when its tool says it was cancelled or failed.
 - Do not narrate tools or internal Specialist steps.
-- A routine successful command completes with exactly "Done." Questions and General chat receive a complete, understandable answer.
+- A routine successful command completes with exactly "Done." For run_scene_routine_agent, briefly relay its result instead: Home Assistant accepting a scene does not confirm the device states. Questions and General chat receive a complete, understandable answer.
 - Failures and user-action requests include the relevant detail and what the user needs to do.
 - Always finish by calling complete_task with the exact message the user should hear.
 - Always respond in English unless the user explicitly requests another language.
@@ -79,6 +83,15 @@ async function obtainConfirmation(
     prompt = "Please answer yes to confirm or no to cancel.";
   }
   return false;
+}
+
+/** Ask in this voice turn before running protected actions the wording did not reveal. */
+function confirmWith(requestInput: TextAssistantRunOptions["requestInput"]): HAAuthorizer {
+  return async (actions) => {
+    const request = confirmationRequest(actions);
+    if (!request || (await obtainConfirmation(request.summary, requestInput))) return undefined;
+    return "The action was cancelled because it was not confirmed. No device requests were sent for it.";
+  };
 }
 
 function buildTools(options: TextAssistantRunOptions): ToolDefinition[] {
@@ -114,8 +127,9 @@ function buildTools(options: TextAssistantRunOptions): ToolDefinition[] {
       },
       execute: async (args) => {
         const { command } = commandSchema.parse(args);
+        const confirmFirst = needsActionConfirmation(command);
         if (
-          needsActionConfirmation(command) &&
+          confirmFirst &&
           !(await obtainConfirmation(command, options.requestInput))
         ) {
           return {
@@ -126,6 +140,24 @@ function buildTools(options: TextAssistantRunOptions): ToolDefinition[] {
         }
         return executeHomeAssistantCapability(command, {
           abortSignal: options.abortSignal,
+          authorize: confirmFirst ? undefined : confirmWith(options.requestInput),
+        });
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "run_scene_routine_agent",
+        description:
+          "Run the SceneRoutineAgent to list or activate Home Assistant scenes and scripts, or run a named multi-device routine. Confirmation is handled by this tool.",
+        parameters: {},
+        inputSchema: promptSchema,
+      },
+      execute: async (args) => {
+        const { prompt } = promptSchema.parse(args);
+        return executeSceneRoutineCapability(prompt, {
+          abortSignal: options.abortSignal,
+          authorize: confirmWith(options.requestInput),
         });
       },
     },

@@ -53,7 +53,6 @@ TV Agent (src/agents/tv/)          — implements AgentDefinition
 **Adding a new agent:** Implement `AgentDefinition` (system prompt, tools, executeTool, buildInitialMessage) and call `registerAgent(def)`. The orchestrator handles session lifecycle, tool dispatch, and external-input pause/resume automatically.
 
 **API endpoints:**
-- `POST /api/agent/run` — generic endpoint for any registered agent
 - `POST /api/runTvAgenticFlow` — backward-compat TV-specific endpoint
 - `GET /api/agent/list` — list registered agent IDs
 

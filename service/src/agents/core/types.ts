@@ -17,7 +17,7 @@ import type { ReasoningEffort } from "../../modelSettings";
 /**
  * Known agent type identifiers. Extend this union when adding new agents.
  */
-export type AgentType = "tv" | "scheduled_task";
+export type AgentType = "tv" | "scheduled_task" | "scene_routine";
 
 // ============================================================================
 // Tool Execution

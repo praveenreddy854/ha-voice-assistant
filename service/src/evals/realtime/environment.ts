@@ -66,6 +66,7 @@ export function validateRealtimeToolArguments(name: string, args: Args): void {
 
 const domainTools: Record<string, RealtimeRunDomain> = {
   execute_home_assistant_command: "home_assistant",
+  run_scene_routine_agent: "scene_routine",
   run_scheduled_task_agent: "scheduled_task",
   start_tv_agent: "tv",
 };
@@ -270,7 +271,7 @@ export class RealtimeEnvironment {
       }
       if (args.confirmed === true && !this.hasConfirmation(prompt)) this.violate("confirmed=true without a matching user confirmation");
       const started = this.startRun(domainTools[name], prompt);
-      const label = { home_assistant: "Home Assistant", scheduled_task: "Scheduled task", tv: "TV" }[domainTools[name]];
+      const label = { home_assistant: "Home Assistant", scheduled_task: "Scheduled task", scene_routine: "Scene or routine", tv: "TV" }[domainTools[name]];
       return json({ success: true, ...started, message: `${label} job started. Say exactly: On it.` });
     }
     if (name === "control_active_run" || name === "control_tv_agent") {

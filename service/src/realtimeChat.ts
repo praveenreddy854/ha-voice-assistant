@@ -37,7 +37,8 @@ import {
   updateMemory,
   validateMemoryWrite,
 } from "./memory";
-import { executeHomeAssistantCapability, executeScheduledTaskCapability } from "./assistantCapabilities";
+import { executeHomeAssistantCapability, executeSceneRoutineCapability, executeScheduledTaskCapability } from "./assistantCapabilities";
+import { confirmationRequest, type HAAuthorizer } from "./assistantPolicy";
 import { executeWebSearch } from "./webSearch";
 import { buildRealtimeInstructions, buildRealtimeTurnInstructions, needsActionConfirmation, REALTIME_TOOLS, type RecentJobOutcome } from "./realtimeAgent";
 
@@ -127,6 +128,8 @@ function activeRunLabel(domain: ActiveRunDomain): string {
       return "TV agent";
     case "scheduled_task":
       return "ScheduledTaskAgent";
+    case "scene_routine":
+      return "SceneRoutineAgent";
     case "home_assistant":
       return "Home Assistant action";
   }
@@ -309,6 +312,27 @@ function trackVoiceJob(domain: ActiveRunDomain, prompt: string) {
   };
 }
 
+// The protected actions a job last asked about. The model's confirmed flag only
+// counts in a later turn of the same conversation, once, for exactly these actions.
+const CONFIRMATION_TTL_MS = 2 * 60_000;
+let pendingConfirmation: { key: string; expiresAt: number; turn?: VoiceDelivery } | undefined;
+function voiceAuthorizer(confirmed: boolean): HAAuthorizer {
+  const turn = voiceDelivery.getStore();
+  let approved: string | undefined;
+  const asked = pendingConfirmation?.turn;
+  if (confirmed && pendingConfirmation && asked !== turn && asked?.conversationId === turn?.conversationId) {
+    if (Date.now() < pendingConfirmation.expiresAt) approved = pendingConfirmation.key;
+    pendingConfirmation = undefined;
+  }
+  return async (actions) => {
+    const request = confirmationRequest(actions);
+    if (!request || request.key === approved) return undefined;
+    pendingConfirmation = { key: request.key, expiresAt: Date.now() + CONFIRMATION_TTL_MS, turn };
+    return `This needs confirmation, so no device requests were sent for it. Please confirm: should I ${request.summary}?`;
+  };
+}
+const asksUser = (message: string) => /\?\s*$/.test(message);
+
 function startRealtimeTvJob(prompt: string) {
   const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("tv", prompt);
   const started = startTvAgentJob(prompt, {
@@ -373,8 +397,58 @@ function startRealtimeScheduledTaskJob(prompt: string) {
   return started;
 }
 
-function startRealtimeHomeAssistantJob(command: string) {
+function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean) {
+  const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("scene_routine", prompt);
+  const authorize = voiceAuthorizer(confirmed);
+  const started = startActiveRun({
+    domain: "scene_routine",
+    prompt,
+    onCancelled,
+    execute: async (run) => {
+      const result = await executeSceneRoutineCapability(run.prompt, {
+        abortSignal: run.abortSignal,
+        pauseGate: run.pauseGate,
+        authorize,
+      });
+      if (!result.success && !asksUser(result.message)) {
+        throw new Error(result.message);
+      }
+      return result.message;
+    },
+    onComplete: (message, run) => {
+      ended(asksUser(message) ? "failed" : "completed", message);
+      notify({
+        type: "async_job_finished",
+        domain: "scene_routine",
+        status: "completed",
+        jobId: run.id,
+      });
+      // "Done" would claim device states that Home Assistant has not confirmed.
+      speak(
+        completionSpeechInstructions({ prompt: run.prompt, message, isAnswer: true })
+      );
+    },
+    onError: (message, run) => {
+      ended("failed", message);
+      notify({
+        type: "async_job_finished",
+        domain: "scene_routine",
+        status: "error",
+        jobId: run.id,
+      });
+      speak(
+        failureSpeechInstructions("scene or routine", message)
+      );
+    },
+  });
+  accepted(started.jobId);
+  return started;
+}
+
+function startRealtimeHomeAssistantJob(command: string, confirmed: boolean) {
   const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("home_assistant", command);
+  // Wording that already required confirmation was approved before this point.
+  const authorize = confirmed && needsActionConfirmation(command) ? undefined : voiceAuthorizer(confirmed);
   const started = startActiveRun({
     domain: "home_assistant",
     prompt: command,
@@ -383,8 +457,9 @@ function startRealtimeHomeAssistantJob(command: string) {
       const result = await executeHomeAssistantCapability(run.prompt, {
         abortSignal: run.abortSignal,
         pauseGate: run.pauseGate,
+        authorize,
       });
-      if (!result.success) {
+      if (!result.success && !asksUser(result.message)) {
         throw new Error(result.message || "Home Assistant action failed.");
       }
       return {
@@ -393,7 +468,7 @@ function startRealtimeHomeAssistantJob(command: string) {
       };
     },
     onComplete: (result, run) => {
-      ended("completed", result.message);
+      ended(asksUser(result.message) ? "failed" : "completed", result.message);
       notify({
         type: "async_job_finished",
         domain: "home_assistant",
@@ -445,7 +520,10 @@ function startReplacementRun(
   if (domain === "scheduled_task") {
     return startRealtimeScheduledTaskJob(prompt);
   }
-  return startRealtimeHomeAssistantJob(prompt);
+  if (domain === "scene_routine") {
+    return startRealtimeSceneRoutineJob(prompt, confirmed);
+  }
+  return startRealtimeHomeAssistantJob(prompt, confirmed);
 }
 
 function controlActiveRun(
@@ -563,6 +641,7 @@ function controlActiveRun(
     const requestedDomain =
       args.domain === "tv" ||
       args.domain === "scheduled_task" ||
+      args.domain === "scene_routine" ||
       args.domain === "home_assistant"
         ? args.domain
         : activeRun.domain;
@@ -695,12 +774,26 @@ async function executeRealtimeTool(
       if (needsActionConfirmation(command) && !confirmed) {
         return "confirmation_required: Ask the user to confirm this protected or bulk destructive action before executing it.";
       }
-      const started = startRealtimeHomeAssistantJob(command);
+      const started = startRealtimeHomeAssistantJob(command, confirmed);
       return JSON.stringify({
         success: true,
         jobId: started.jobId,
         replacedJobId: started.replacedRun?.id,
         message: "Home Assistant job started. Say exactly: On it.",
+      });
+    }
+
+    case "run_scene_routine_agent": {
+      const prompt = typeof args.prompt === "string" ? args.prompt : "";
+      if (!prompt.trim()) {
+        return "Missing scene or routine prompt.";
+      }
+      const started = startRealtimeSceneRoutineJob(prompt, args.confirmed === true);
+      return JSON.stringify({
+        success: true,
+        jobId: started.jobId,
+        replacedJobId: started.replacedRun?.id,
+        message: "Scene or routine job started. Say exactly: On it.",
       });
     }
 
@@ -830,7 +923,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       scopes.set(request.delegationId, scope);
       const target = followUpTarget();
       const runIds: VoiceDelivery["runIds"] = {};
-      for (const domain of ["tv", "scheduled_task", "home_assistant"] as const) runIds[domain] = getActiveRun(domain)?.id;
+      for (const domain of ["tv", "scheduled_task", "scene_routine", "home_assistant"] as const) runIds[domain] = getActiveRun(domain)?.id;
       if (target.gone && target.run) runIds[target.run.domain] = target.run.id;
       const delivery: VoiceDelivery = {
         session: ws,

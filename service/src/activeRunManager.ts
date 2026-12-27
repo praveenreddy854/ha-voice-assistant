@@ -13,7 +13,7 @@ function resultMessage(result: unknown): string {
   return "Background execution finished";
 }
 
-export type ActiveRunDomain = "tv" | "scheduled_task" | "home_assistant";
+export type ActiveRunDomain = "tv" | "scheduled_task" | "scene_routine" | "home_assistant";
 export type ActiveRunStatus = "running" | "paused" | "cancelled";
 
 export interface ActiveRunSnapshot {

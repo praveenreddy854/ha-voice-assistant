@@ -22,6 +22,10 @@ _Avoid_: Sub-agent, Skill, Intent.
 The single Specialist agent that owns TV and streaming-app control through remote actions, screenshots, and TV skills.
 _Avoid_: TV agents, AppleTVAgent, YouTubeAgent.
 
+**SceneRoutineAgent**:
+The Specialist agent that lists and activates Home Assistant scenes and scripts, and runs named multi-device routines whose actions the user stated or saved in Persistent agent memory.
+_Avoid_: Scene skill, routine editor, routine store.
+
 **Silent specialist run**:
 A delegated Specialist agent run whose internal tool calls and progress are not spoken unless the agent needs user input or has a final user-facing result.
 _Avoid_: Announced iteration, spoken tool progress.
@@ -75,7 +79,7 @@ A request to open or unlock the back door, front door, or garage door.
 _Avoid_: Routine command.
 
 **Action confirmation**:
-A short question the Realtime Voice Agent asks before executing a Bulk destructive action or Protected opening action.
+A short question the assistant asks before executing a Bulk destructive action or Protected opening action. It also applies when the resolved Home Assistant call unlocks or opens an entry, disarms an alarm, or runs a script or scene whose contents are protected or not visible, whatever the user's wording.
 _Avoid_: Routine confirmation.
 
 **ScheduledTask voice flow**:
@@ -342,6 +346,7 @@ The single Specialist agent that handles ScheduledTask voice flows: creation (pa
 - **Memory consolidation** creates or updates **Persistent agent memory** without treating raw device state or tool traces as memory.
 - Agent runs should receive compact **Persistent agent memory** context before answering, with bounded waiting so unavailable memory does not block the voice turn indefinitely.
 - The **Realtime Voice Agent** delegates ScheduledTask requests to the **ScheduledTaskAgent**.
+- The **Realtime Voice Agent** and Text Assistant delegate scene, script, and named routine phrases to the **SceneRoutineAgent**.
 - The **Realtime Voice Agent** delegates TV and streaming-app requests to the **TVAgent**.
 - The **Realtime Voice Agent** handles a **Direct Home Assistant command** as a blocking tool call.
 - The **Realtime Voice Agent** can answer **General chat** directly.

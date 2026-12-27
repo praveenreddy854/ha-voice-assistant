@@ -2,23 +2,28 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import type { AgentLoopConfig } from "../src/agents/core/agentLoop";
+import type { HAActionReview, HAAuthorizer } from "../src/assistantPolicy";
 import type { TextAssistantRunOptions } from "../src/textAssistant";
 
 const requireModule = createRequire(__filename);
 
-function assistantFixture(command: string) {
+function assistantFixture(command: string, toolName = "execute_home_assistant_command", actions: HAActionReview[] = []) {
   const executed: string[] = [];
   let deleted = false;
   let config!: AgentLoopConfig;
+  const execute = async (value: string, { authorize }: { authorize?: HAAuthorizer }) => {
+    const refusal = await authorize?.(actions);
+    if (refusal) return { success: false, message: refusal };
+    executed.push(value);
+    return { success: true, message: "Done." };
+  };
   const stubs: Record<string, unknown> = {
     "../src/config": { AI_MODEL_ADVANCED: "test-model", AI_MODEL_ADVANCED_REASONING_EFFORT: "high" },
     "../src/memory": { getPromptMemoryContext: async () => "", AGENT_MEMORY_SYSTEM_INSTRUCTIONS: "" },
     "../src/agents/core/memoryTools": { buildMemoryToolDefinitions: () => [] },
     "../src/assistantCapabilities": {
-      executeHomeAssistantCapability: async (value: string) => {
-        executed.push(value);
-        return { success: true, message: "Done." };
-      },
+      executeHomeAssistantCapability: execute,
+      executeSceneRoutineCapability: execute,
     },
     "../src/agents/core/agentLoop": {
       createAgentLoop: (value: AgentLoopConfig) => {
@@ -28,9 +33,9 @@ function assistantFixture(command: string) {
         return {
           createSession: () => ({ id: "test-session" }),
           run: async () => {
-            const tool = config.tools.find((item) => item.function.name === "execute_home_assistant_command")!;
+            const tool = config.tools.find((item) => item.function.name === toolName)!;
             // A model-supplied confirmation flag cannot bypass asking the user.
-            const result = await tool.execute!({ command, confirmed: true }) as { success: boolean; message: string };
+            const result = await tool.execute!({ command, prompt: command, confirmed: true }) as { success: boolean; message: string };
             return { type: "complete", ...result };
           },
           deleteSession: () => { deleted = true; },
@@ -108,3 +113,24 @@ test("an expired confirmation cleans up without executing the action", async () 
   assert.deepEqual(fixture.executed, []);
   assert.equal(fixture.deleted(), true);
 });
+
+for (const tool of ["execute_home_assistant_command", "run_scene_routine_agent"]) {
+  test(`${tool} asks before an action that "good night" does not reveal`, async () => {
+    const script = { key: "script", description: 'run the script "Good Night"', needsConfirmation: true };
+    for (const answer of ["yes", "no"]) {
+      const fixture = assistantFixture("good night", tool, [script]);
+      const prompts: string[] = [];
+      const result = await fixture.runTextAssistant(options("good night", async (prompt) => {
+        assert.deepEqual(fixture.executed, []);
+        prompts.push(prompt);
+        return answer;
+      }));
+      assert.deepEqual(prompts, ['Please confirm: should I run the script "Good Night"?']);
+      assert.equal(result.success, answer === "yes");
+      assert.deepEqual(fixture.executed, answer === "yes" ? ["good night"] : []);
+    }
+    const routine = assistantFixture("movie time", tool, [{ ...script, needsConfirmation: false }]);
+    await routine.runTextAssistant(options("movie time", async () => assert.fail("must not ask")));
+    assert.deepEqual(routine.executed, ["movie time"]);
+  });
+}

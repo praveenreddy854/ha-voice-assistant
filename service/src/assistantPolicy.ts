@@ -1,3 +1,5 @@
+import type { HassServiceCommand, HassState } from "./types/ha";
+
 export type ConfirmationDecision = "confirmed" | "declined" | "unclear";
 
 export function needsActionConfirmation(command: string): boolean {
@@ -31,4 +33,93 @@ export function classifyConfirmationAnswer(answer: string): ConfirmationDecision
     return "declined";
   }
   return "unclear";
+}
+
+export interface HAActionReview {
+  /** Identifies the exact resolved call, so an approval cannot cover another one. */
+  key: string;
+  description: string;
+  needsConfirmation: boolean;
+}
+
+/** Returns why the resolved actions may not run, or undefined to allow them. */
+export type HAAuthorizer = (
+  actions: HAActionReview[]
+) => Promise<string | undefined>;
+
+const ROUTINE_MEMBER = /^(?:light|media_player|fan|climate|humidifier)\.|^switch\.(?!.*(?:door|gate|garage|lock))/;
+// These services run configuration whose effects the service cannot see.
+const OPAQUE_SERVICES = new Set(["script", "scene", "shell_command", "rest_command", "python_script", "mqtt"]);
+const WINDOW_COVERING = /\b(?:blinds?|curtains?|shades?|shutters?|awnings?|drapes?)\b/;
+const OPENER_NAME = /\b(?:garage|door|gate|door lock)(?: (?:opener|relay|release))?$/;
+
+function isProtectedHAAction(command: HassServiceCommand, state?: HassState): boolean {
+  const [serviceDomain, service] = command.url_path.split("/");
+  const [domain, objectId = ""] = command.entity_id.split(".");
+  const names = [objectId.replace(/_/g, " "), state?.attributes.friendly_name ?? ""]
+    .map((name) => name.trim().toLowerCase());
+  if (OPAQUE_SERVICES.has(serviceDomain) && serviceDomain !== domain) return true;
+  switch (domain) {
+    case "scene":
+    case "group": {
+      if (domain === "scene" && service !== "turn_on") return true;
+      // Home Assistant exposes members of its own scenes; others stay opaque.
+      const members = state?.attributes.entity_id;
+      return !(
+        Array.isArray(members) &&
+        members.length > 0 &&
+        members.every((id) => ROUTINE_MEMBER.test(String(id)))
+      );
+    }
+    case "script":
+      return service !== "turn_off";
+    case "automation":
+      return service === "trigger";
+    case "lock":
+      return command.url_path !== "lock/lock";
+    case "alarm_control_panel":
+      return !service.startsWith("alarm_arm");
+    case "cover":
+      if (/^(?:close|stop)_cover/.test(service)) return false;
+      return state?.attributes.device_class
+        ? /^(?:garage|door|gate)$/.test(state.attributes.device_class)
+        : !names.some((name) => WINDOW_COVERING.test(name));
+    case "switch":
+    case "button":
+    case "input_button":
+    case "input_boolean":
+      return names.some((name) => OPENER_NAME.test(name));
+    default:
+      return false;
+  }
+}
+
+/**
+ * Review a resolved Home Assistant call. Unlike needsActionConfirmation, this
+ * sees what will run, so harmless wording such as "good night" cannot hide it.
+ */
+export function reviewHAAction(command: HassServiceCommand, state?: HassState): HAActionReview {
+  const name = state?.attributes.friendly_name || command.entity_id;
+  const domain = command.entity_id.split(".")[0];
+  const verb = domain === "script" ? "run the script"
+    : domain === "scene" ? "activate the scene"
+    : command.url_path.split("/")[1].replace(/_/g, " ");
+  return {
+    key: `${command.url_path} ${command.entity_id} ${JSON.stringify(command.service_data ?? {})}`,
+    description: `${verb} "${name}"`,
+    needsConfirmation: isProtectedHAAction(command, state),
+  };
+}
+
+export function confirmationRequest(
+  actions: HAActionReview[]
+): { key: string; summary: string } | undefined {
+  const pending = actions.filter((action) => action.needsConfirmation);
+  if (pending.length === 0) return undefined;
+  const shown = pending.slice(0, 5).map((action) => action.description);
+  if (pending.length > shown.length) shown.push(`${pending.length - shown.length} more actions`);
+  return {
+    key: pending.map((action) => action.key).sort().join("\n"),
+    summary: shown.join(" and "),
+  };
 }
