@@ -545,6 +545,7 @@ function controlActiveRun(
     if (!started) {
       return "confirmation_required: Ask the user to confirm this protected or bulk destructive replacement before executing it.";
     }
+    if (pausedJob?.id === activeRun.id) pausedJob = undefined;
     return JSON.stringify({
       success: true,
       jobId: started.jobId,

@@ -898,3 +898,36 @@ test("an unrelated voice job does not take over the follow-up to a paused one", 
   assert.deepEqual(stopped, ["tv-job"]);
   cleanup(fixture);
 });
+
+test("after a paused job is redirected to another domain, stop applies to its replacement", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const runs: Message = {};
+  const stopped: string[] = [];
+  const results: string[] = [];
+  const fixture = proxyFixture(async (request, _instructions, _tools, execute) => {
+    if (request.command === "Open Netflix") await execute("start_tv_agent", { prompt: "Open Netflix" });
+    else if (request.command === "stop") await execute("control_active_run", { action: "stop" });
+    else results.push(await execute("control_active_run", { action: "change", domain: "home_assistant", prompt: request.command }));
+    return "Done.";
+  }, {
+    getActiveRun: (domain?: string) => domain ? runs[domain] : runs.home_assistant ?? runs.tv,
+    startActiveRun: () => { runs.home_assistant = { id: "ha-job", domain: "home_assistant", status: "running" }; return { jobId: "ha-job" }; },
+    pauseActiveRun: (domain: string) => { runs[domain].status = "paused"; return runs[domain]; },
+    cancelActiveRun: (domain: string) => { const old = runs[domain]; stopped.push(old.id); runs[domain] = undefined; return old; },
+  });
+  const say = async (text: string) => {
+    fixture.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await say("Open Netflix");
+  runs.tv = { id: "tv-job", domain: "tv", status: "running" };
+  fixture.client.receive({ type: "pause_active_agent", domain: "tv", jobId: "tv-job" });
+  await say("Unlock the front door");
+  assert.match(results[0], /confirmation_required/);
+  assert.deepEqual(stopped, []);
+  await say("Turn on the lamp");
+  await say("stop");
+  assert.deepEqual(stopped, ["tv-job", "ha-job"]);
+  cleanup(fixture);
+});
