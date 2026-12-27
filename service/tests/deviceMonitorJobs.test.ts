@@ -17,17 +17,19 @@ const input = {
 function fixture(overrides: Record<string, unknown> = {}) {
   const registered: CronJob[] = [];
   const announcements: string[] = [];
+  let clock = now;
+  const entityId = (overrides.entityId as string | undefined) ?? input.entityId;
   let state: HassState = {
-    entity_id: input.entityId, state: "on", attributes: {},
+    entity_id: entityId, state: "on", attributes: {},
     last_changed: new Date(now - 3_000_000).toISOString(),
   };
   const jobs = parseDeviceMonitorJobs([{ ...input, ...overrides }]);
   const controller = new AbortController();
   let reads = 0;
   registerDeviceMonitorJobs(jobs, { register: job => registered.push(job) }, {
-    now: () => now,
+    now: () => clock,
     readState: async (id, signal) => {
-      assert.equal(id, input.entityId);
+      assert.equal(id, entityId);
       assert.equal(signal.aborted, false);
       reads++;
       return state;
@@ -39,6 +41,14 @@ function fixture(overrides: Record<string, unknown> = {}) {
     get reads() { return reads; },
     setState: (next: Partial<HassState>) => { state = { ...state, ...next }; },
     run: () => registered[0].run(controller.signal, "scheduled"),
+    /** Poll at an offset from `now` with a sensor value updated at that moment. */
+    poll: async (seconds: number, value: string) => {
+      clock = now + seconds * 1000;
+      const timestamp = new Date(clock).toISOString();
+      state = { ...state, state: value, last_changed: timestamp, last_updated: timestamp };
+      await registered[0].run(controller.signal, "scheduled");
+      return announcements.length;
+    },
   };
 }
 
@@ -181,4 +191,110 @@ test("scheduler startup errors identify invalid fields without including configu
       assert.doesNotMatch(JSON.stringify(describeDeviceMonitorConfigError(error)), /private/);
     }
   }
+});
+
+const threshold = (operator: string, value: unknown, overrides: Record<string, unknown> = {}) => ({
+  entityId: "sensor.test_reading", minStateDurationSeconds: 0,
+  conditions: [{ field: "state", operator, value }], ...overrides,
+});
+
+test("numeric operators require a numeric threshold", () => {
+  for (const operator of ["greaterThan", "lessThan"]) {
+    for (const value of ["25", "", "warm", true, null, undefined, NaN, Infinity]) {
+      assert.throws(() => parseDeviceMonitorJobs([{ ...input, ...threshold(operator, value) }]), z.ZodError);
+    }
+    parseDeviceMonitorJobs([{ ...input, ...threshold(operator, -2.5) }]);
+  }
+  try {
+    parseDeviceMonitorJobs([{ ...input, ...threshold("greaterThan", "private-value") }]);
+    assert.fail("Expected invalid configuration");
+  } catch (error) {
+    assert.deepEqual(describeDeviceMonitorConfigError(error), {
+      type: "ZodError", issues: [{ code: "invalid_type", path: [0, "conditions", 0, "value"] }],
+    });
+  }
+});
+
+test("greaterThan and lessThan compare string states and numeric attributes exclusively", async () => {
+  for (const [operator, value, reading, expected] of [
+    ["greaterThan", 25, "25.1", 1], ["greaterThan", 25, "25", 0], ["greaterThan", 25, "9", 0],
+    ["greaterThan", -5, "-4.5", 1], ["greaterThan", 25, "1e2", 1],
+    ["lessThan", 20, "19.9", 1], ["lessThan", 20, "20.0", 0], ["lessThan", 20, "100", 0],
+  ] as const) {
+    assert.equal(await fixture(threshold(operator, value)).poll(0, reading), expected, `${reading} ${operator} ${value}`);
+    const f = fixture(threshold(operator, value, { conditions: [{ field: "attributes.level", operator, value }] }));
+    f.setState({ attributes: { level: Number(reading) } });
+    await f.run(); assert.equal(f.announcements.length, expected);
+  }
+});
+
+test("empty, non-numeric and unavailable readings never satisfy numeric operators", async () => {
+  for (const [operator, value] of [["greaterThan", -1], ["lessThan", 1000]] as const) {
+    const f = fixture(threshold(operator, value));
+    for (const reading of ["", " ", "unknown", "unavailable", "on", "12abc", "0x10", "1,5", "NaN", "Infinity", "-Infinity", "1e999"]) {
+      assert.equal(await f.poll(0, reading), 0, `${JSON.stringify(reading)} must not match`);
+    }
+    const attribute = fixture(threshold(operator, value, { conditions: [{ field: "attributes.level", operator, value }] }));
+    for (const level of [undefined, null, "", true, [5], {}, NaN]) {
+      attribute.setState({ attributes: { level } });
+      await attribute.run(); assert.deepEqual(attribute.announcements, []);
+    }
+  }
+});
+
+test("a fluctuating reading announces once per threshold crossing", async () => {
+  const f = fixture(threshold("greaterThan", 25));
+  assert.equal(await f.poll(0, "24"), 0);
+  assert.equal(await f.poll(10, "26"), 1);
+  assert.equal(await f.poll(20, "27.5"), 1);
+  assert.equal(await f.poll(30, "26.1"), 1);
+  // Dropouts are not crossings.
+  assert.equal(await f.poll(40, "unavailable"), 1);
+  assert.equal(await f.poll(50, "26.2"), 1);
+  assert.equal(await f.poll(60, ""), 1);
+  assert.equal(await f.poll(70, "26.3"), 1);
+  assert.equal(await f.poll(80, "25"), 1);
+  assert.equal(await f.poll(90, "26"), 2);
+
+  const every = fixture(threshold("greaterThan", 25, { announcementPolicy: "everyMatch" }));
+  assert.equal(await every.poll(0, "26"), 1);
+  assert.equal(await every.poll(10, "27"), 2);
+});
+
+test("threshold duration measures time past the threshold, not time at one value", async () => {
+  const f = fixture(threshold("lessThan", 20, { minStateDurationSeconds: 60 }));
+  assert.equal(await f.poll(0, "19"), 0);
+  assert.equal(await f.poll(30, "18"), 0);
+  assert.equal(await f.poll(59, "17"), 0);
+  assert.equal(await f.poll(60, "16"), 1);
+  assert.equal(await f.poll(200, "15"), 1);
+  // Recovery and dropouts both restart the duration.
+  assert.equal(await f.poll(210, "21"), 1);
+  assert.equal(await f.poll(220, "19"), 1);
+  assert.equal(await f.poll(270, "unavailable"), 1);
+  assert.equal(await f.poll(280, "19"), 1);
+  assert.equal(await f.poll(339, "18"), 1);
+  assert.equal(await f.poll(340, "19"), 2);
+});
+
+test("a threshold duration counts time before the first poll from last_updated, not last_changed", async () => {
+  const f = fixture(threshold("greaterThan", 25, { minStateDurationSeconds: 60 }));
+  const longAgo = new Date(now - 3_000_000).toISOString();
+  for (const last_updated of [undefined, "invalid", new Date(now + 1000).toISOString(), new Date(now - 59_000).toISOString()]) {
+    const fresh = fixture(threshold("greaterThan", 25, { minStateDurationSeconds: 60 }));
+    fresh.setState({ state: "26", last_changed: longAgo, last_updated });
+    await fresh.run(); assert.deepEqual(fresh.announcements, []);
+  }
+  f.setState({ state: "26", last_updated: new Date(now - 60_000).toISOString() });
+  await f.run(); assert.equal(f.announcements.length, 1);
+});
+
+test("a door left open announces once after the configured duration", async () => {
+  const f = fixture({ entityId: "binary_sensor.test_door", minStateDurationSeconds: 300 });
+  assert.equal(await f.poll(0, "on"), 0);
+  f.setState({ last_changed: new Date(now - 299_000).toISOString() });
+  await f.run(); assert.equal(f.announcements.length, 0);
+  f.setState({ last_changed: new Date(now - 300_000).toISOString() });
+  await f.run(); await f.run(); assert.equal(f.announcements.length, 1);
+  assert.equal(await f.poll(10, "off"), 1);
 });
