@@ -16,6 +16,7 @@ Apply these criteria when reviewing pull requests.
 Always finish with one of these two outcomes. No separate human reviewer is available, so do not use **Needs a closer look** or defer a decision to a human or maintainer.
 
 - When something is uncertain, settle it yourself: trace the code, its callers, and its tests. If that shows a material defect, recommend changes and report it as an inline comment. If it does not, approve and state what you could not verify.
+- Before submitting, check your summary. If it asks a human to verify something, or names a risk without an inline finding, do that verification now and choose an outcome from the result.
 - An open question, a hypothetical, or a change that is merely complex is not a defect and does not withhold approval.
 - When an author disputes a finding, weigh their evidence and either retire the finding or keep it under **Changes recommended** with the reason it still stands.
 
