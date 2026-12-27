@@ -111,8 +111,27 @@ the HTTP listener start.
 Each job has a unique `id`, `entityId`, `cron`, optional IANA `timezone`, `conditions`
 and an `announcement`. Set `enabled: false` to disable a job. Every condition must
 match; conditions compare `state` or `attributes.<name>` using `equals` or
-`notEquals` against a string, number or boolean. Missing attributes and
-unknown/unavailable devices do not trigger announcements.
+`notEquals` against a string, number or boolean, or using `greaterThan` or
+`lessThan` (both exclusive) against a JSON number. Missing attributes and
+unknown/unavailable devices do not trigger announcements. Numeric operators
+parse Home Assistant's string states as decimal numbers; empty or non-numeric
+readings never match.
+
+For example, announce when a temperature stays above 28 for five minutes:
+
+```json
+{
+  "id": "example-high-temperature",
+  "cron": "*/30 * * * * *",
+  "entityId": "sensor.example_temperature",
+  "conditions": [{ "field": "state", "operator": "greaterThan", "value": 28 }],
+  "minStateDurationSeconds": 300,
+  "announcement": "The temperature has been above 28 degrees for five minutes."
+}
+```
+
+For a door left open, use `{ "field": "state", "operator": "equals", "value": "on" }`
+on its `binary_sensor` entity with `minStateDurationSeconds`.
 
 Five-field cron expressions run at minute precision; six fields include seconds:
 `* * * * * *` runs every second, `*/30 * * * * *` every 30 seconds, and
@@ -126,6 +145,17 @@ timestamp. Switching off cancels an on-state condition without a pending browser
 timer. `announcementPolicy` defaults to `oncePerState`, which announces once per
 state episode per service process; `everyMatch` announces on every matching cron
 run, useful for daily checks. Episode deduplication resets on service restart.
+
+Jobs with a `greaterThan` or `lessThan` condition instead measure an episode as
+the time all conditions have held, so a changing value neither restarts the
+duration nor repeats the announcement. `oncePerState` announces again only after
+a reading that fails the conditions. An unavailable or non-numeric reading
+restarts the duration but does not by itself allow another announcement. The
+duration starts from `last_updated` at the first matching poll; crossings between
+polls are not seen, so poll more often than the shortest change that matters. A
+value already past the threshold at startup is announced. There is no hysteresis:
+a value hovering around the threshold can announce on each crossing, which a
+positive `minStateDurationSeconds` reduces.
 
 Monitor reads, snapshot capture/persistence, and reminder Cosmos queries time out after 10 seconds.
 Cosmos initialization and operations receive shutdown cancellation; a failed initialization can retry on a later tick. Each job skips ticks while a previous run
