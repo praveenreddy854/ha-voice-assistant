@@ -46,8 +46,8 @@ export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<
     const { evalModelHosts } = await import("./modelHosts");
     const modelHosts = evalModelHosts(job.mode === "simulated" ? [judgeIdentity, job.model || config.DEFAULT_EVAL_MODEL] : [judgeIdentity]);
     installNetworkBoundary(modelHosts, job.mode === "recorded" && registration.id === "tv" && config.AZURE_COSMOS_ENDPOINT ? new URL(config.AZURE_COSMOS_ENDPOINT).hostname : undefined);
-    const [{ createLlmJudge, GRADER_VERSION }, { EvalRunner }, { calibrateJudge }] = await Promise.all([
-      import("./judge"), import("./runner"), import("./references"),
+    const [{ createLlmJudge, GRADER_VERSION }, { EvalRunner }, { calibrateJudge }, { checkModel }] = await Promise.all([
+      import("./judge"), import("./runner"), import("./references"), import("./modelConfiguration"),
     ]);
     const scenarios = await registration.scenarios();
     const judge = await createLlmJudge(judgeIdentity, scenarios.map(s => s.context));
@@ -72,7 +72,7 @@ export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<
               startedAt: new Date().toISOString(), status: "skipped", runIds: [] });
           }
         }
-        batch = await runner.simulated(adapter, controller.signal, { scheduledDay: job.scheduledDay, scenarioIds: job.scenarioIds, jobId: job.id });
+        batch = await runner.simulated(adapter, controller.signal, { scheduledDay: job.scheduledDay, scenarioIds: job.scenarioIds, jobId: job.id, checkModel });
       }
       job.batchId = batch.id;
       if (batch.status === "incomplete") throw new Error(batch.error || "Batch contains incomplete evals");
