@@ -51,6 +51,7 @@ let activeClientWs: WebSocket | null = null;
 let fullTranscript = "";
 let pendingFollowUp = false;
 interface VoiceDelivery {
+  session: WebSocket;
   client(payload: JsonRecord): void;
   speak(content: string): void;
 }
@@ -219,28 +220,40 @@ function compactMemoryPayload(memory: {
   };
 }
 
-// One run is active per domain. Resuming it from a later session rebinds where
-// its result goes, because the session that started it may have closed.
-const jobDeliveries = new Map<ActiveRunDomain, VoiceDelivery | undefined>();
-function bindJobDelivery(domain: ActiveRunDomain) {
-  jobDeliveries.set(domain, voiceDelivery.getStore());
+// The latest voice job per domain and where its result goes. Resuming it from a
+// later session rebinds that, because the session that started it may have
+// closed. Shortcuts share the same runs but receive their own results, so match
+// the job ID before treating the active run as a voice job.
+interface VoiceJob { jobId?: string; delivery?: VoiceDelivery }
+const voiceJobs = new Map<ActiveRunDomain, VoiceJob>();
+function trackVoiceJob(domain: ActiveRunDomain) {
+  const job: VoiceJob = { delivery: voiceDelivery.getStore() };
+  voiceJobs.set(domain, job);
+  const notify = (payload: JsonRecord) => {
+    if (job.delivery) job.delivery.client(payload);
+    else sendClient(payload);
+  };
   return {
-    notify: (payload: JsonRecord) => {
-      const delivery = jobDeliveries.get(domain);
-      if (delivery) delivery.client(payload);
-      else sendClient(payload);
+    accepted: (jobId: string) => {
+      job.jobId = jobId;
+      notify({ type: "async_job_started", domain, jobId });
+    },
+    notify,
+    // A voice replacement in the same domain has already announced itself.
+    onCancelled: () => {
+      if (voiceJobs.get(domain) === job) notify({ type: "async_job_dropped", domain, jobId: job.jobId });
     },
     speak: (content: string) => {
-      const delivery = jobDeliveries.get(domain);
-      if (delivery) delivery.speak(content);
+      if (job.delivery) job.delivery.speak(content);
       else requestAssistantSpeech(content);
     },
   };
 }
 
 function startRealtimeTvJob(prompt: string) {
-  const { notify, speak } = bindJobDelivery("tv");
+  const { accepted, notify, speak, onCancelled } = trackVoiceJob("tv");
   const started = startTvAgentJob(prompt, {
+    onCancelled,
     onComplete: (message) => {
       notify({ type: "async_job_finished", domain: "tv", status: "completed" });
       speak(completionSpeechInstructions({ prompt, message }));
@@ -250,15 +263,16 @@ function startRealtimeTvJob(prompt: string) {
       speak(failureSpeechInstructions("TV command", message));
     },
   });
-  notify({ type: "async_job_started", domain: "tv", jobId: started.jobId });
+  accepted(started.jobId);
   return started;
 }
 
 function startRealtimeScheduledTaskJob(prompt: string) {
-  const { notify, speak } = bindJobDelivery("scheduled_task");
+  const { accepted, notify, speak, onCancelled } = trackVoiceJob("scheduled_task");
   const started = startActiveRun({
     domain: "scheduled_task",
     prompt,
+    onCancelled,
     execute: async (run) => {
       const result = await executeScheduledTaskCapability(run.prompt, {
         abortSignal: run.abortSignal,
@@ -292,19 +306,16 @@ function startRealtimeScheduledTaskJob(prompt: string) {
       );
     },
   });
-  notify({
-    type: "async_job_started",
-    domain: "scheduled_task",
-    jobId: started.jobId,
-  });
+  accepted(started.jobId);
   return started;
 }
 
 function startRealtimeHomeAssistantJob(command: string) {
-  const { notify, speak } = bindJobDelivery("home_assistant");
+  const { accepted, notify, speak, onCancelled } = trackVoiceJob("home_assistant");
   const started = startActiveRun({
     domain: "home_assistant",
     prompt: command,
+    onCancelled,
     execute: async (run) => {
       const result = await executeHomeAssistantCapability(run.prompt, {
         abortSignal: run.abortSignal,
@@ -345,11 +356,7 @@ function startRealtimeHomeAssistantJob(command: string) {
       );
     },
   });
-  notify({
-    type: "async_job_started",
-    domain: "home_assistant",
-    jobId: started.jobId,
-  });
+  accepted(started.jobId);
   return started;
 }
 
@@ -429,12 +436,15 @@ function controlActiveRun(
         message: `There is no paused ${runDescription} to continue.`,
       });
     }
-    bindJobDelivery(resumed.domain);
-    sendClient({
-      type: "async_job_started",
-      domain: resumed.domain,
-      jobId: resumed.id,
-    });
+    const job = voiceJobs.get(resumed.domain);
+    if (job?.jobId === resumed.id) {
+      job.delivery = voiceDelivery.getStore();
+      sendClient({
+        type: "async_job_started",
+        domain: resumed.domain,
+        jobId: resumed.id,
+      });
+    }
     return JSON.stringify({
       success: true,
       jobId: resumed.id,
@@ -687,8 +697,6 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
   let userTranscriptTimer: NodeJS.Timeout | undefined;
   let latestUsage: unknown;
   let speechActive = false;
-  // Only jobs started or resumed here can still speak their result here.
-  const jobDomains = new Set<ActiveRunDomain>();
   const leadingAudio: { at: number; packet: JsonRecord }[] = [];
   const announcedDelegations = new Set<string>();
   // Conversation context belongs to the connected browser, which restores its
@@ -705,7 +713,11 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
     if (!inputMuted) return;
     closeTimer = setTimeout(() => {
       if (!current()) return;
-      const jobRunning = [...jobDomains].some((domain) => getActiveRun(domain)?.status === "running");
+      // Wait only for jobs that will speak their result in this session.
+      const jobRunning = [...voiceJobs].some(([domain, job]) => {
+        const run = getActiveRun(domain);
+        return job.delivery?.session === ws && run?.id === job.jobId && run?.status === "running";
+      });
       if (speechActive || delegations.busy || jobRunning) { closeIfIdle(); return; }
       closing = true;
       delegations.dispose();
@@ -735,8 +747,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       const scope = { pending: true, speech: [] as string[] };
       scopes.set(request.delegationId, scope);
       const delivery: VoiceDelivery = {
+        session: ws,
         client: (payload) => {
-          if (payload.type === "async_job_started") jobDomains.add(payload.domain as ActiveRunDomain);
           if (current() && !closing && activeClientWs?.readyState === WebSocket.OPEN) activeClientWs.send(JSON.stringify(payload));
         },
         speak: (content) => {

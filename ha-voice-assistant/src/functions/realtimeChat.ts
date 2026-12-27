@@ -573,6 +573,13 @@ function handleMessage(event: MessageEvent): void {
         }
         break;
 
+      // Stopped or replaced from elsewhere, so nothing will be spoken for it.
+      case "async_job_dropped":
+        activeAgentJobs.delete(msg.domain ?? "agent");
+        currentOnAsyncJobFinished?.();
+        resolveExpiredTurnWhenFinished();
+        break;
+
       case "async_job_needs_input":
         if (currentMode !== "voice" || voiceTurnResolved) {
           assistantSpeakingOutsideTurn = true;

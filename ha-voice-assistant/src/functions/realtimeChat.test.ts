@@ -973,3 +973,16 @@ test("an unrelated reply after finished work does not hide the result that follo
   expect(onDone.mock.calls).toEqual([["One moment."], ["It is sunny."]]);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("a job dropped after the mic cutoff ends the turn without waiting for a result", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "async_job_started", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(32000);
+  expect(resolved).toBe(false);
+  receive({ type: "async_job_dropped", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolved).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});

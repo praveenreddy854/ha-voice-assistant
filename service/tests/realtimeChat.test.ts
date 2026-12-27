@@ -539,7 +539,7 @@ test("a job result queued just before the idle close gets time to be spoken", as
 
 test("a paused job does not hide another running job from the idle close", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const runs: Message = { tv: { status: "paused" }, home_assistant: { status: "running" } };
+  const runs: Message = { tv: { id: "tv-job", status: "paused" }, home_assistant: { id: "ha-job", status: "running" } };
   let job: Message = {};
   const fixture = proxyFixture(async (_request, _instructions, _tools, execute) => {
     await execute("execute_home_assistant_command", { command: "Turn on the lamp" });
@@ -600,4 +600,67 @@ test("a job resumed after its session closed reports to the session that resumed
   assert.deepEqual([...fixture.client.sent, ...fixture.azure.sent], []);
   next.client.emit("close");
   next.azure.emit("close");
+});
+
+test("resuming a job started by a Shortcut does not promise its result to the browser", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const run: Message = { id: "shortcut-job", domain: "tv", status: "paused" };
+  const fixture = proxyFixture(async (_request, _instructions, _tools, execute) => {
+    await execute("control_active_run", { action: "continue" });
+    return "On it.";
+  }, {
+    getActiveRun: () => run,
+    resumeActiveRun: () => { run.status = "running"; return run; },
+  });
+  const { client, azure } = fixture;
+  client.receive({ type: "user_text", text: "continue" });
+  t.mock.timers.tick(800);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(run.status, "running");
+  assert.ok(!client.sent.some((event) => event.type === "async_job_started"));
+  client.receive({ type: "input_end" });
+  t.mock.timers.tick(5000);
+  assert.equal(azure.sent.at(-1)?.type, "session.close");
+  cleanup(fixture);
+});
+
+test("a Shortcut job that replaces a voice job does not hold the muted session open", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let run: Message = { id: "tv-job", domain: "tv", status: "running" };
+  const fixture = proxyFixture(async (_request, _instructions, _tools, execute) => {
+    await execute("start_tv_agent", { prompt: "Open Netflix" });
+    return "On it.";
+  }, { getActiveRun: () => run });
+  const { client, azure } = fixture;
+  const closed = () => azure.sent.some((event) => event.type === "session.close");
+  client.receive({ type: "user_text", text: "Open Netflix" });
+  t.mock.timers.tick(800);
+  await new Promise((resolve) => setImmediate(resolve));
+  client.receive({ type: "input_end" });
+  for (let i = 0; i < 3; i++) t.mock.timers.tick(5000);
+  assert.equal(closed(), false);
+  run = { id: "shortcut-job", domain: "tv", status: "running" };
+  fixture.getTvCallbacks().onCancelled();
+  assert.deepEqual(client.sent.at(-1), { type: "async_job_dropped", domain: "tv", jobId: "tv-job" });
+  t.mock.timers.tick(5000);
+  assert.equal(closed(), true);
+  cleanup(fixture);
+});
+
+test("a voice job replaced by another voice job does not drop its replacement", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let first: Message = {};
+  let fixture!: ReturnType<typeof proxyFixture>;
+  fixture = proxyFixture(async (_request, _instructions, _tools, execute) => {
+    await execute("start_tv_agent", { prompt: "Open Netflix" });
+    first = fixture.getTvCallbacks();
+    await execute("start_tv_agent", { prompt: "Open YouTube" });
+    return "On it.";
+  });
+  fixture.client.receive({ type: "user_text", text: "Open Netflix, no, YouTube" });
+  t.mock.timers.tick(800);
+  await new Promise((resolve) => setImmediate(resolve));
+  first.onCancelled();
+  assert.ok(!fixture.client.sent.some((event) => event.type === "async_job_dropped"));
+  cleanup(fixture);
 });
