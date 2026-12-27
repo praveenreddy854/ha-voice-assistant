@@ -824,3 +824,29 @@ test("a session closing in the drain cushion still saves every received reply", 
   expect(history).toContain("Second");
   expect(vi.getTimerCount()).toBe(0);
 });
+
+for (const kind of ["delegated work", "an async job"]) test(`an earlier reply draining after the mic cutoff does not drop the result of ${kind}`, async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  if (kind === "an async job") receive({ type: "async_job_started", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(29000);
+  queueSpeech(4);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(500);
+  receive(kind === "an async job"
+    ? { type: "async_job_finished", domain: "tv", status: "completed" }
+    : { type: "assistant_work_started", delegationId: "next" });
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(onDone).toHaveBeenCalledExactlyOnceWith("First");
+  if (kind === "delegated work") receive({ type: "assistant_work_finished", delegationId: "next" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolved).toBe(false);
+  receive({ type: "transcript_delta", text: "Second" });
+  receive({ type: "response_done", fullText: "Second" });
+  await vi.advanceTimersByTimeAsync(6000);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(vi.getTimerCount()).toBe(0);
+});

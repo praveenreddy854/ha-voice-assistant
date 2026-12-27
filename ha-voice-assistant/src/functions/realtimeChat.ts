@@ -482,6 +482,7 @@ function handleMessage(event: MessageEvent): void {
       case "assistant_work_started":
         pendingAssistantWork.add(msg.delegationId ?? "text-request");
         assistantResponsePending = true;
+        responseActivityVersion++; // An earlier reply still draining must not clear this.
         break;
 
       case "assistant_work_finished":
@@ -518,6 +519,7 @@ function handleMessage(event: MessageEvent): void {
       case "async_job_finished":
         activeAgentJobs.delete(msg.domain ?? "agent");
         assistantResponsePending = true;
+        responseActivityVersion++; // An earlier reply still draining must not clear this.
         currentOnAsyncJobFinished?.();
         if (currentMode !== "voice" || voiceTurnResolved) {
           assistantSpeakingOutsideTurn = true;
