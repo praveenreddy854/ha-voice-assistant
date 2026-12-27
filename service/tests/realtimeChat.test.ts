@@ -513,3 +513,26 @@ test("duplicate delegations for one utterance are marked quiet", async (t) => {
   ]);
   cleanup(fixture);
 });
+
+test("a job result queued just before the idle close gets time to be spoken", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fixture = proxyFixture(async (_request, _instructions, _tools, execute) => {
+    await execute("start_tv_agent", { prompt: "Open Netflix" });
+    return "On it.";
+  });
+  const { client, azure } = fixture;
+  const closed = () => azure.sent.some((event) => event.type === "session.close");
+  client.receive({ type: "user_text", text: "Open Netflix" });
+  t.mock.timers.tick(800);
+  await new Promise((resolve) => setImmediate(resolve));
+  client.receive({ type: "input_end" });
+  t.mock.timers.tick(4900);
+  assert.equal(closed(), false);
+  fixture.getTvCallbacks().onComplete("Netflix is open");
+  assert.equal(azure.sent.at(-1)?.type, "session.commentary.append");
+  t.mock.timers.tick(4900);
+  assert.equal(closed(), false);
+  t.mock.timers.tick(100);
+  assert.equal(closed(), true);
+  cleanup(fixture);
+});

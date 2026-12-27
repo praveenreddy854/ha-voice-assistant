@@ -699,6 +699,8 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
   const append = (content: string, id: string | null, quiet = false) => {
     if (!current() || closing || !isClientActive()) return;
     appendLiveContext(quiet ? "session.thinking.append" : "session.commentary.append", content, id, ws);
+    // Give a muted session its full idle time to start speaking this.
+    if (!quiet) closeIfIdle();
   };
   const delegations = new LiveDelegationController({
     history: voiceHistory,
