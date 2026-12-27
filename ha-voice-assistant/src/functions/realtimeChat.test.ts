@@ -137,7 +137,7 @@ test("the command mic closes after 30 seconds and a disconnect resolves it immed
   const turn = chat.startRealtimeVoiceTurn();
   await vi.advanceTimersByTimeAsync(0);
   FakeWebSocket.instances[0].ready();
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   expect(stopTrack).toHaveBeenCalledTimes(1);
 
@@ -179,7 +179,7 @@ test("an asynchronous job response error releases the paused wake-word listener"
   await vi.advanceTimersByTimeAsync(0);
   const socket = FakeWebSocket.instances[0];
   socket.ready();
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   const onJob = vi.fn();
   const onSpeechEnd = vi.fn();
@@ -197,7 +197,7 @@ function receive(message: Record<string, unknown>) {
 }
 
 async function beginVoice(onDone = vi.fn(), initialText?: string) {
-  const turn = chat.startRealtimeVoiceTurn(undefined, onDone, undefined, undefined, undefined, undefined, { initialText });
+  const turn = chat.startRealtimeVoiceTurn(undefined, onDone, undefined, undefined, undefined, { initialText });
   await vi.advanceTimersByTimeAsync(0);
   FakeWebSocket.instances[0].ready();
   await vi.advanceTimersByTimeAsync(0);
@@ -213,7 +213,7 @@ test("a text exchange is restored before the next wake-word command on a new con
   await first;
   chat.stopRealtimeChat();
 
-  const next = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined, undefined, { initialText: "Turn it off" });
+  const next = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined, { initialText: "Turn it off" });
   await vi.advanceTimersByTimeAsync(0);
   const socket = FakeWebSocket.instances[1];
   socket.ready();
@@ -396,7 +396,7 @@ test("GPT Live audio uses server timing gaps while leaving the microphone open",
   expect(second.start.mock.calls[0][0] - first.start.mock.calls[0][0]).toBeCloseTo(1);
   expect(stopTrack).not.toHaveBeenCalled();
   receive({ type: "response_done", fullText: "Short answer" });
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   expect(FakeWebSocket.instances[0].send).toHaveBeenCalledWith(JSON.stringify({ type: "input_end" }));
 });
@@ -416,6 +416,8 @@ test("the mic cap waits for delegated reasoning before its speech begins", async
   queueSpeech(1);
   receive({ type: "response_done", fullText: "The final result" });
   await vi.advanceTimersByTimeAsync(1200);
+  // A separate result could still follow, so the turn allows a short grace.
+  await vi.advanceTimersByTimeAsync(2001);
   await turn;
   expect(onDone).toHaveBeenCalledExactlyOnceWith("The final result");
   expect(getUserMedia).toHaveBeenCalledTimes(1);
@@ -435,7 +437,7 @@ test("the ready cue waits for a dispatched frame, then an ended track recovers w
   const stream = makeStream();
   getUserMedia.mockResolvedValueOnce(stream);
   const onMicReady = vi.fn();
-  const turn = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined, undefined,
+  const turn = chat.startRealtimeVoiceTurn(undefined, undefined, undefined, undefined, undefined,
     { onMicReady, initialText: "lights on" });
   await vi.advanceTimersByTimeAsync(0);
   const socket = FakeWebSocket.instances[0];
@@ -456,7 +458,7 @@ test("the ready cue waits for a dispatched frame, then an ended track recovers w
     "input_start", "input_audio", "input_audio",
   ]);
   receive({ type: "agent_run_paused" });
-  await vi.advanceTimersByTimeAsync(28001);
+  await vi.advanceTimersByTimeAsync(29001);
   await turn;
   expect(stopTrack).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
@@ -511,7 +513,7 @@ test("an interrupted response with no replacement cannot block wake rearming", a
   queueSpeech(8);
   receive({ type: "response_done", fullText: "interrupted" });
   receive({ type: "speech_started" });
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -581,7 +583,7 @@ test("a replacement stream granted after the mic deadline is immediately release
   let release!: (stream: MediaStream) => void;
   getUserMedia.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
   stream.getAudioTracks()[0].dispatchEvent(new Event("ended"));
-  await vi.advanceTimersByTimeAsync(1001);
+  await vi.advanceTimersByTimeAsync(2001);
   await turn;
   release(makeStream());
   await vi.advanceTimersByTimeAsync(0);
@@ -609,7 +611,7 @@ test("backend input stays open while a replacement microphone is acquired and cl
 
 async function finishFirstTurnThenSpeakOutsideIt() {
   const { turn, output } = await beginVoice();
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   receive({ type: "async_job_finished", status: "completed" });
   queueSpeech(5);
@@ -624,7 +626,7 @@ test("a reply that finishes generating during the wake handoff still completes i
   await vi.advanceTimersByTimeAsync(6000);
   expect(onDone).toHaveBeenCalledExactlyOnceWith("The job is done");
   expect(localStorage.getItem("voiceAssistantMessageHistory")).toContain("The job is done");
-  await vi.advanceTimersByTimeAsync(24001);
+  await vi.advanceTimersByTimeAsync(25001);
   await next;
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -687,7 +689,7 @@ test("a session that closes during an async reply after a text turn releases ann
 
 test("a new turn on an open socket reopens backend input before waiting for the microphone", async () => {
   const { turn } = await beginVoice();
-  await vi.advanceTimersByTimeAsync(30001);
+  await vi.advanceTimersByTimeAsync(31001);
   await turn;
   expect(sentTypes().at(-1)).toBe("input_end");
   let release!: (stream: MediaStream) => void;
@@ -703,4 +705,371 @@ test("a new turn on an open socket reopens backend input before waiting for the 
   await next;
   expect(sentTypes().at(-1)).toBe("input_end");
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a reply first heard just after the mic cutoff is not lost", async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(30001);
+  expect(stopTrack).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(resolved).toBe(false);
+  receive({ type: "transcript_delta", text: "Late" });
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(resolved).toBe(false);
+  receive({ type: "response_done", fullText: "Late" });
+  await vi.advanceTimersByTimeAsync(0);
+  await turn;
+  expect(onDone).toHaveBeenCalledWith("Late");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("an earlier reply finishing just after the mic cutoff does not cut off the next one", async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(29900);
+  receive({ type: "transcript_delta", text: "First" });
+  await vi.advanceTimersByTimeAsync(300);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(onDone).toHaveBeenCalledWith("First");
+  expect(resolved).toBe(false);
+  receive({ type: "transcript_delta", text: "Second" });
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(resolved).toBe(false);
+  receive({ type: "response_done", fullText: "Second" });
+  await vi.advanceTimersByTimeAsync(0);
+  await turn;
+  expect(onDone).toHaveBeenLastCalledWith("Second");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("an idle turn returns to wake listening one second after the mic cutoff", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(30999);
+  expect(resolved).toBe(false);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(resolved).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a reply still draining when the next one starts is saved without ending the turn", async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  await vi.advanceTimersByTimeAsync(29000);
+  queueSpeech(4);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(500);
+  receive({ type: "transcript_delta", text: "Second" });
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(onDone).toHaveBeenCalledExactlyOnceWith("First");
+  expect(localStorage.getItem("voiceAssistantMessageHistory")).toContain("First");
+  expect(resolved).toBe(false);
+  receive({ type: "response_done", fullText: "Second" });
+  await vi.advanceTimersByTimeAsync(6000);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a silent reply finishing in the previous reply's drain cushion waits its turn", async () => {
+  const onDone = vi.fn();
+  const { turn, output } = await beginVoice(onDone);
+  await vi.advanceTimersByTimeAsync(29000);
+  queueSpeech(4);
+  const source = output.createBufferSource.mock.results[0].value;
+  const endsInMs = Math.round((source.start.mock.calls[0][0] + 4) * 1000);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(1000);
+  receive({ type: "transcript_delta", text: "Second" });
+  await vi.advanceTimersByTimeAsync(endsInMs - 1000 + 20);
+  // Playback has ended, but the first reply's 100 ms cushion has not.
+  output.currentTime = endsInMs / 1000 + 0.02;
+  (source.onended as unknown as () => void)();
+  expect(onDone).not.toHaveBeenCalled();
+  receive({ type: "response_done", fullText: "Second" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onDone).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a session closing in the drain cushion still saves every received reply", async () => {
+  const onDone = vi.fn();
+  const { turn, output } = await beginVoice(onDone);
+  queueSpeech(4);
+  const source = output.createBufferSource.mock.results[0].value;
+  const endsInMs = Math.round((source.start.mock.calls[0][0] + 4) * 1000);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(1000);
+  receive({ type: "transcript_delta", text: "Second" });
+  await vi.advanceTimersByTimeAsync(endsInMs - 1000 + 20);
+  output.currentTime = endsInMs / 1000 + 0.02;
+  (source.onended as unknown as () => void)();
+  receive({ type: "response_done", fullText: "Second" });
+  receive({ type: "session_ended" });
+  await vi.advanceTimersByTimeAsync(200);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+  const history = localStorage.getItem("voiceAssistantMessageHistory");
+  expect(history).toContain("First");
+  expect(history).toContain("Second");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+for (const kind of ["delegated work", "an async job"]) test(`an earlier reply draining after the mic cutoff does not drop the result of ${kind}`, async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  if (kind === "an async job") receive({ type: "async_job_started", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(29000);
+  queueSpeech(4);
+  receive({ type: "response_done", fullText: "First" });
+  await vi.advanceTimersByTimeAsync(500);
+  receive(kind === "an async job"
+    ? { type: "async_job_finished", domain: "tv", status: "completed" }
+    : { type: "assistant_work_started", delegationId: "next" });
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(onDone).toHaveBeenCalledExactlyOnceWith("First");
+  if (kind === "delegated work") receive({ type: "assistant_work_finished", delegationId: "next" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolved).toBe(false);
+  receive({ type: "transcript_delta", text: "Second" });
+  receive({ type: "response_done", fullText: "Second" });
+  await vi.advanceTimersByTimeAsync(6000);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+// Each order ends with the work announced, then its result spoken as "Second".
+for (const kind of ["work", "job"] as const) for (const order of ["work starts first", "work finishes first"]) {
+  test(`an earlier reply completing around new results keeps the turn open: ${kind}, ${order}`, async () => {
+    const onDone = vi.fn();
+    const { turn } = await beginVoice(onDone);
+    let resolved = false;
+    void turn.then(() => { resolved = true; });
+    const start = () => receive(kind === "job" ? { type: "async_job_started", domain: "tv" } : { type: "assistant_work_started", delegationId: "next" });
+    const finish = () => receive(kind === "job" ? { type: "async_job_finished", domain: "tv", status: "completed" } : { type: "assistant_work_finished", delegationId: "next" });
+    // Late enough that the checks below run after the mic cutoff and its grace.
+    await vi.advanceTimersByTimeAsync(29500);
+    queueSpeech(1);
+    start();
+    if (order === "work finishes first") finish();
+    receive({ type: "response_done", fullText: "First" });
+    await vi.advanceTimersByTimeAsync(1950);
+    if (order === "work starts first") {
+      await vi.advanceTimersByTimeAsync(5000);
+      finish();
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    expect(onDone).toHaveBeenCalledExactlyOnceWith("First");
+    expect(resolved).toBe(false);
+    receive({ type: "transcript_delta", text: "Second" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(resolved).toBe(false);
+    receive({ type: "response_done", fullText: "Second" });
+    await vi.advanceTimersByTimeAsync(6000);
+    await turn;
+    expect(onDone.mock.calls).toEqual([["First"], ["Second"]]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+}
+
+test("a result spoken inside the reply already in progress releases the turn after a short grace", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "assistant_work_started", delegationId: "merged" });
+  await vi.advanceTimersByTimeAsync(31500);
+  receive({ type: "transcript_delta", text: "Checking." });
+  receive({ type: "assistant_work_finished", delegationId: "merged" });
+  receive({ type: "transcript_delta", text: " It is sunny." });
+  receive({ type: "response_done", fullText: "Checking. It is sunny." });
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(resolved).toBe(false);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(resolved).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a result announced mid-reply outside a turn still releases the turn that inherits it", async () => {
+  const { turn } = await beginVoice();
+  await vi.advanceTimersByTimeAsync(31001);
+  await turn;
+  receive({ type: "transcript_delta", text: "Earlier" });
+  receive({ type: "async_job_finished", status: "completed" });
+  receive({ type: "response_done", fullText: "Earlier and done" });
+  const next = chat.startRealtimeVoiceTurn();
+  await vi.advanceTimersByTimeAsync(31001);
+  await next;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+for (const [name, events] of Object.entries({
+  "two delegated results": [{ type: "assistant_work_finished", delegationId: "a" }, { type: "assistant_work_finished", delegationId: "b" }],
+  "a fast job finishing before its acknowledgment": [{ type: "async_job_finished", domain: "tv", status: "completed" }, { type: "assistant_work_finished", delegationId: "a" }],
+})) test(`the turn stays open until both replies are spoken for ${name}`, async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "assistant_work_started", delegationId: "a" });
+  if (name.startsWith("two")) receive({ type: "assistant_work_started", delegationId: "b" });
+  await vi.advanceTimersByTimeAsync(32000);
+  for (const event of events) receive(event);
+  for (const text of ["On it.", "Done."]) {
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(resolved).toBe(false);
+    receive({ type: "transcript_delta", text });
+    receive({ type: "response_done", fullText: text });
+  }
+  await vi.advanceTimersByTimeAsync(2001);
+  await turn;
+  expect(onDone.mock.calls).toEqual([["On it."], ["Done."]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a quiet duplicate completion does not wait for speech", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "assistant_work_started", delegationId: "a" });
+  await vi.advanceTimersByTimeAsync(32000);
+  expect(resolved).toBe(false);
+  receive({ type: "assistant_work_finished", delegationId: "a", quiet: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolved).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("an unrelated reply after finished work does not hide the result that follows", async () => {
+  const onDone = vi.fn();
+  const { turn } = await beginVoice(onDone);
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "assistant_work_started", delegationId: "a" });
+  await vi.advanceTimersByTimeAsync(32000);
+  receive({ type: "assistant_work_finished", delegationId: "a" });
+  for (const text of ["One moment.", "It is sunny."]) {
+    receive({ type: "transcript_delta", text });
+    receive({ type: "response_done", fullText: text });
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(resolved).toBe(false);
+  }
+  await vi.advanceTimersByTimeAsync(101);
+  expect(resolved).toBe(true);
+  expect(onDone.mock.calls).toEqual([["One moment."], ["It is sunny."]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a job dropped after the mic cutoff ends the turn without waiting for a result", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  receive({ type: "async_job_started", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(32000);
+  expect(resolved).toBe(false);
+  receive({ type: "async_job_dropped", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolved).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+for (const alive of [true, false]) test(`a job quiet for 90 seconds ${alive ? "keeps its connection and still reports" : "on a dead connection resets it"}`, async () => {
+  const onJob = vi.fn();
+  chat.setAsyncJobEventHandler(onJob);
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; }, () => { resolved = true; });
+  receive({ type: "async_job_started", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(30000);
+  const socket = FakeWebSocket.instances[0];
+  for (let i = 0; i < 17; i++) {
+    await vi.advanceTimersByTimeAsync(5000);
+    if (alive) receive({ type: "async_job_running" });
+  }
+  expect(resolved).toBe(false);
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(resolved).toBe(true);
+  if (alive) {
+    receive({ type: "async_job_finished", domain: "tv", status: "completed" });
+    expect(onJob).toHaveBeenCalledExactlyOnceWith({ kind: "completed", domain: "tv" });
+  } else expect(socket.onmessage).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+async function handOffRunningJob() {
+  const { turn } = await beginVoice();
+  receive({ type: "async_job_started", domain: "tv" });
+  await vi.advanceTimersByTimeAsync(30000);
+  for (let i = 0; i < 18; i++) {
+    receive({ type: "async_job_running" });
+    await vi.advanceTimersByTimeAsync(5000);
+  }
+  await turn;
+  return FakeWebSocket.instances[0];
+}
+
+test("a connection that goes silent after a job is handed off is replaced on the next turn", async () => {
+  const socket = await handOffRunningJob();
+  receive({ type: "async_job_running" });
+  await vi.advanceTimersByTimeAsync(14999);
+  expect(socket.onmessage).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(socket.onmessage).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  void chat.startRealtimeVoiceTurn();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(FakeWebSocket.instances).toHaveLength(2);
+});
+
+test("a new turn stops waiting for job signals, which an open mic suspends", async () => {
+  const socket = await handOffRunningJob();
+  void chat.startRealtimeVoiceTurn();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(socket.onmessage).not.toBeNull();
+  expect(FakeWebSocket.instances).toHaveLength(1);
+});
+
+test("a wake pause names the newest running job and stops tracking it once acknowledged", async () => {
+  const { turn } = await beginVoice();
+  let resolved = false;
+  void turn.then(() => { resolved = true; });
+  const socket = FakeWebSocket.instances[0];
+  const pauses = () => socket.send.mock.calls.map(([raw]) => JSON.parse(raw as string)).filter(({ type }) => type === "pause_active_agent");
+  receive({ type: "async_job_started", domain: "home_assistant", jobId: "ha-job" });
+  receive({ type: "async_job_started", domain: "tv", jobId: "tv-job" });
+  chat.pauseActiveAgentRun();
+  receive({ type: "agent_run_paused", domain: "tv", jobId: "tv-job" });
+  chat.pauseActiveAgentRun();
+  expect(pauses()).toEqual([
+    { type: "pause_active_agent", domain: "tv", jobId: "tv-job" },
+    { type: "pause_active_agent", domain: "home_assistant", jobId: "ha-job" },
+  ]);
+  await vi.advanceTimersByTimeAsync(32000);
+  expect(resolved).toBe(false);
+  receive({ type: "agent_run_paused", domain: "home_assistant", jobId: "ha-job" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolved).toBe(true);
+});
+
+test("a wake after a silent connection was dropped pauses nothing", async () => {
+  await handOffRunningJob();
+  await vi.advanceTimersByTimeAsync(15000);
+  chat.pauseActiveAgentRun();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(chat.hasPendingAgentJob()).toBe(false);
+  expect(FakeWebSocket.instances).toHaveLength(1);
 });

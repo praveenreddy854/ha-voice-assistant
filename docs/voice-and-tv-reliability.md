@@ -65,9 +65,24 @@ submitting the captured text. The microphone remains available during speech
 playback within the original 30-second window. Expiry stops input while accepted
 work and the spoken reply continue.
 
-The GPT Live proxy sends the browser `response_done` after 1.2 seconds without
-new output audio or transcript fragments. This is a grouping heuristic, not an
-authoritative model or speech-completion event. The browser waits for buffered
+The GPT Live proxy sends the browser `response_done` after 2.5 seconds without
+new audible output or transcript fragments. GPT Live keeps streaming near-silent
+audio between replies and while muted, so silent packets never start or extend a
+reply; pauses inside one are still forwarded, along with about 0.3 seconds of
+quiet audio immediately before its first sound. After the microphone deadline, an
+idle turn waits one more second for such a reply before closing. Finished work
+keeps the turn open until a reply ends and no other starts within two seconds,
+because replies do not say which result they contain. A resumed job reports to the
+session that resumed it, except that a job started by a Shortcut always reports to
+that Shortcut. A voice job cancelled or replaced from elsewhere stops holding the
+turn and session open. After 90 quiet seconds the browser resumes wake detection;
+if the backend is still signalling a running job, it keeps the connection so the
+result can still be spoken, and drops it after 15 seconds without a signal.
+A wake phrase pauses the newest job still running for that connection, by its exact
+ID, and the follow-up applies to that job. If another job replaces it before the
+follow-up is carried out, the replacement is left alone. Runs are shared: the backend does not authenticate callers,
+so any browser that can reach it can resume a voice job and hear its result. This
+is a grouping heuristic, not an authoritative model or speech-completion event. The browser waits for buffered
 audio to drain before completing that response and ignores completion callbacks
 invalidated by a newer response, interruption, or Stop action.
 

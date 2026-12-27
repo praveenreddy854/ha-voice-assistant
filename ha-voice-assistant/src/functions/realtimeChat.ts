@@ -25,6 +25,7 @@ let micDeadline = 0;
 let cancelMicRetry: (() => void) | undefined;
 let onMicReady: (() => void) | undefined;
 let replyTimer: ReturnType<typeof setTimeout> | undefined;
+let onsetTimer: ReturnType<typeof setTimeout> | undefined;
 let micObservers: Array<() => void> = [];
 
 let activeSessionReady = false;
@@ -42,7 +43,6 @@ let currentOnDone: ((fullText: string) => void) | undefined;
 let currentOnError: ((error: string) => void) | undefined;
 let currentOnUserTranscript: ((text: string) => void) | undefined;
 let currentOnAsyncJobStarted: (() => void) | undefined;
-let currentOnAsyncJobFinished: (() => void) | undefined;
 let currentOnListeningWindowChange:
   | ((remainingSeconds: number | null) => void)
   | undefined;
@@ -112,7 +112,10 @@ let listeningWindowExpired = false;
 let assistantResponsePending = false;
 let responseActivityVersion = 0;
 const pendingAssistantWork = new Set<string>();
-const activeAgentJobs = new Set<string>();
+// Jobs still running for this connection, by domain, newest last.
+const activeAgentJobs = new Map<string, string | undefined>();
+let jobSignalAt = -Infinity;
+let jobSignalTimer: ReturnType<typeof setTimeout> | undefined;
 let audioChunksInResponse = 0;
 let loggedAudioDeltaForResponse = false;
 let listeningWindowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -120,6 +123,9 @@ let listeningWindowInterval: ReturnType<typeof setInterval> | null = null;
 
 const SAMPLE_RATE = 24000;
 const LISTENING_WINDOW_MS = 30000;
+const REPLY_ONSET_MS = 1000;
+const RESULT_GRACE_MS = 2000;
+const JOB_SIGNAL_MS = 15_000; // The backend signals about every five seconds.
 
 interface RealtimeVoiceTurnOptions {
   /** Once the warmup has finished and the first frame has been sent. */
@@ -160,21 +166,42 @@ function clearListeningWindow(): void {
 }
 
 function resolveCurrentTurn(): void {
-  if (currentMode === "voice" && voiceTurnResolved) return;
+  const wasVoice = currentMode === "voice";
+  if (wasVoice && voiceTurnResolved) return;
 
-  if (currentMode === "voice") {
+  if (wasVoice) {
     voiceTurnResolved = true;
   }
   turnLifecycleVersion++;
   completionVersion++;
   clearTimeout(replyTimer);
+  clearTimeout(onsetTimer);
+  onsetTimer = undefined;
+  // A new turn inherits a result already announced outside one.
+  if (!assistantSpeakingOutsideTurn) clearResult();
   onMicReady = undefined;
   clearListeningWindow();
   stopMicStreaming();
   currentMode = null;
   if (!assistantSpeakingOutsideTurn) announcements.setBusy(false);
+  if (wasVoice && activeAgentJobs.size > 0) watchJobSignals();
   currentResolve?.();
   currentResolve = null;
+}
+
+// A job can outlast its voice turn. If the backend goes silent, drop the dead
+// connection so the next turn opens a new one.
+function watchJobSignals(): void {
+  clearTimeout(jobSignalTimer);
+  jobSignalTimer = setTimeout(() => {
+    resetRealtimeSocket();
+    releaseOutsideTurnSpeech();
+  }, JOB_SIGNAL_MS);
+}
+
+function stopWatchingJobSignals(): void {
+  clearTimeout(jobSignalTimer);
+  jobSignalTimer = undefined;
 }
 
 function failCurrentTurn(message: string): void {
@@ -193,8 +220,43 @@ function releaseOutsideTurnSpeech(): void {
   globalOnAsyncAssistantSpeechEnd?.({ followupExpected: false });
 }
 
+// Finished work is announced before its result is spoken, and replies do not say
+// which result they contain. Until one ends without another starting shortly
+// after, assume a result is still to come.
+let replyOpen = false;
+let resultDue = false;
+let resultTimer: ReturnType<typeof setTimeout> | undefined;
+
+function expectResult(): void {
+  clearTimeout(resultTimer);
+  resultDue = true;
+}
+
+function clearResult(): void {
+  clearTimeout(resultTimer);
+  resultDue = false;
+}
+
+function noteReplyActivity(): void {
+  replyOpen = true;
+  clearTimeout(resultTimer);
+  assistantResponsePending = true;
+  responseActivityVersion++;
+}
+
+function closeReply(): void {
+  if (!replyOpen) return;
+  replyOpen = false;
+  if (!resultDue) return;
+  clearTimeout(resultTimer);
+  resultTimer = setTimeout(() => {
+    clearResult();
+    resolveExpiredTurnWhenFinished();
+  }, RESULT_GRACE_MS);
+}
+
 function resolveExpiredTurnWhenFinished(): void {
-  if (currentMode === "voice" && listeningWindowExpired && !assistantResponsePending &&
+  if (currentMode === "voice" && listeningWindowExpired && onsetTimer === undefined && !assistantResponsePending && !resultDue &&
       pendingAssistantWork.size === 0 && activeAgentJobs.size === 0) resolveCurrentTurn();
 }
 
@@ -205,6 +267,12 @@ function watchExpiredTurn(): void {
   if (currentMode !== "voice" || !listeningWindowExpired) return;
   const tailMs = Math.max(0, nextPlayTime - (activeAudioCtx?.currentTime ?? 0)) * 1000;
   replyTimer = setTimeout(() => {
+    // A long quiet job can still report on this connection. Release wake
+    // detection now; its result reopens a turn when it arrives.
+    if (activeAgentJobs.size > 0 && Date.now() - jobSignalAt < JOB_SIGNAL_MS) {
+      resolveCurrentTurn();
+      return;
+    }
     resetRealtimeSocket();
     failCurrentTurn("Voice response timed out. Please try again.");
   }, tailMs + 90_000);
@@ -228,8 +296,12 @@ function startListeningWindow(durationMs: number): void {
     clearListeningWindow();
     stopMicStreaming();
     watchExpiredTurn();
-    // The microphone cap does not end reasoning, streaming, or playback.
-    resolveExpiredTurnWhenFinished();
+    // The microphone cap does not end reasoning, streaming, or playback. A reply
+    // may also have just begun too quietly for the proxy to forward it yet.
+    onsetTimer = setTimeout(() => {
+      onsetTimer = undefined;
+      resolveExpiredTurnWhenFinished();
+    }, REPLY_ONSET_MS);
   }, durationMs);
 }
 
@@ -319,7 +391,15 @@ async function waitForQueuedAudio(): Promise<void> {
   }
 }
 
-async function finishResponse(fullText: string, followupExpected: boolean): Promise<void> {
+// Replies complete in the order they finished, even if a later one has no audio.
+let lastCompletion: Promise<void> = Promise.resolve();
+function finishResponse(fullText: string, followupExpected: boolean): void {
+  lastCompletion = completeResponse(fullText, followupExpected, lastCompletion).catch((error) => {
+    console.error("[RealtimeChat] Failed to complete response:", error);
+  });
+}
+
+async function completeResponse(fullText: string, followupExpected: boolean, previous: Promise<void>): Promise<void> {
   const responseVersion = completionVersion;
   const responsePlaybackVersion = playbackVersion;
   const activityVersion = responseActivityVersion;
@@ -327,8 +407,11 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
   // response_done means generation ended, not playback. Keep capturing speech
   // while queued audio drains, and discard this completion if interrupted.
   await waitForQueuedAudio();
-  if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion ||
-      activityVersion !== responseActivityVersion) return;
+  await previous;
+  if (responseVersion !== completionVersion || responsePlaybackVersion !== playbackVersion) return;
+  // A newer reply owns the playback and turn state, but this one still finished.
+  const superseded = activityVersion !== responseActivityVersion;
+  if (superseded && !fullText.trim()) return;
   if (audioChunksInResponse === 0 && fullText.trim()) {
     console.warn("[RealtimeChat] Response completed without audio deltas");
   }
@@ -338,6 +421,7 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
     syncConversationHistory();
   }
   currentOnDone?.(fullText);
+  if (superseded) return;
   audioChunksInResponse = 0;
   loggedAudioDeltaForResponse = false;
   assistantResponsePending = false;
@@ -371,7 +455,8 @@ async function finishResponse(fullText: string, followupExpected: boolean): Prom
     return;
   }
 
-  await ensureMicStreamingForFollowUp();
+  // Reacquiring the mic can take seconds; do not hold up the next completion.
+  void ensureMicStreamingForFollowUp();
 }
 
 function floatToPcm16Base64(input: Float32Array, inputSampleRate: number): string {
@@ -410,8 +495,7 @@ function handleMessage(event: MessageEvent): void {
 
       case "audio_delta":
         if (msg.audio) {
-          assistantResponsePending = true;
-          responseActivityVersion++;
+          noteReplyActivity();
           const samples = pcm16Base64ToFloat32(msg.audio);
           if (!audioChunksInResponse) announcements.setBusy(true);
           playPcm16Chunk(samples, msg.startMs, msg.endMs);
@@ -419,8 +503,7 @@ function handleMessage(event: MessageEvent): void {
         break;
 
       case "transcript_delta":
-        assistantResponsePending = true;
-        responseActivityVersion++;
+        noteReplyActivity();
         // Mic stays open while the assistant speaks so the user can interrupt;
         // browser echoCancellation suppresses the assistant's own audio.
         currentOnTranscriptDelta?.(msg.text);
@@ -429,6 +512,7 @@ function handleMessage(event: MessageEvent): void {
       case "assistant_interrupted":
         console.log("[RealtimeChat] User interrupted assistant — stopping playback");
         stopAndResetAudioPlayback();
+        closeReply();
         assistantResponsePending = false;
         resolveExpiredTurnWhenFinished();
         prepareRealtimeAudioOutput();
@@ -438,7 +522,8 @@ function handleMessage(event: MessageEvent): void {
         break;
 
       case "response_done":
-        void finishResponse(msg.fullText || "", msg.followupExpected === true);
+        closeReply();
+        finishResponse(msg.fullText || "", msg.followupExpected === true);
         break;
 
       case "session_ended":
@@ -449,7 +534,8 @@ function handleMessage(event: MessageEvent): void {
           clearListeningWindow();
           stopMicStreaming();
           const lifecycle = turnLifecycleVersion;
-          void waitForQueuedAudio().then(() => {
+          // Replies already received must be saved before the turn closes.
+          void Promise.all([waitForQueuedAudio(), lastCompletion]).then(() => {
             if (lifecycle !== turnLifecycleVersion) return;
             resolveCurrentTurn();
             releaseOutsideTurnSpeech();
@@ -459,12 +545,12 @@ function handleMessage(event: MessageEvent): void {
 
       case "assistant_work_started":
         pendingAssistantWork.add(msg.delegationId ?? "text-request");
-        assistantResponsePending = true;
         break;
 
       case "assistant_work_finished":
         pendingAssistantWork.delete(msg.delegationId ?? "text-request");
-        resolveExpiredTurnWhenFinished();
+        if (msg.quiet) resolveExpiredTurnWhenFinished();
+        else expectResult();
         break;
 
       case "user_transcript":
@@ -479,6 +565,7 @@ function handleMessage(event: MessageEvent): void {
         // queued locally. VAD must stop that tail too.
         if (playbackSources.size > 0) {
           stopAndResetAudioPlayback();
+          closeReply();
           assistantResponsePending = false;
           resolveExpiredTurnWhenFinished();
         }
@@ -489,14 +576,14 @@ function handleMessage(event: MessageEvent): void {
         break;
 
       case "async_job_started":
-        activeAgentJobs.add(msg.domain ?? "agent");
+        activeAgentJobs.delete(msg.domain ?? "agent");
+        activeAgentJobs.set(msg.domain ?? "agent", msg.jobId);
         currentOnAsyncJobStarted?.();
         break;
 
       case "async_job_finished":
         activeAgentJobs.delete(msg.domain ?? "agent");
-        assistantResponsePending = true;
-        currentOnAsyncJobFinished?.();
+        expectResult();
         if (currentMode !== "voice" || voiceTurnResolved) {
           assistantSpeakingOutsideTurn = true;
           assistantSpeakingOutsideTurnFollowup = false;
@@ -512,6 +599,16 @@ function handleMessage(event: MessageEvent): void {
         }
         break;
 
+      case "async_job_running":
+        jobSignalAt = Date.now();
+        break;
+
+      // Stopped or replaced from elsewhere, so nothing will be spoken for it.
+      case "async_job_dropped":
+        activeAgentJobs.delete(msg.domain ?? "agent");
+        resolveExpiredTurnWhenFinished();
+        break;
+
       case "async_job_needs_input":
         if (currentMode !== "voice" || voiceTurnResolved) {
           assistantSpeakingOutsideTurn = true;
@@ -525,6 +622,8 @@ function handleMessage(event: MessageEvent): void {
           "[RealtimeChat] Active agent run paused",
           msg.jobId ?? null
         );
+        activeAgentJobs.delete(msg.domain ?? "agent");
+        resolveExpiredTurnWhenFinished();
         if (currentMode === "voice" && !voiceTurnResolved) {
           void ensureMicStreamingForFollowUp();
         }
@@ -540,6 +639,7 @@ function handleMessage(event: MessageEvent): void {
           msg.cancelledTvJobId ?? null
         );
         stopAndResetAudioPlayback();
+        activeAgentJobs.clear();
         globalOnCommandCancelled?.({
           tvJobId: msg.cancelledTvJobId ?? null,
         });
@@ -553,6 +653,8 @@ function handleMessage(event: MessageEvent): void {
         failCurrentTurn(msg.message || "Realtime API error");
         break;
     }
+    if (activeAgentJobs.size === 0) stopWatchingJobSignals();
+    else if (jobSignalTimer) watchJobSignals();
     if (listeningWindowExpired && ["audio_delta", "transcript_delta", "assistant_work_finished", "async_job_finished"].includes(msg.type)) {
       watchExpiredTurn();
     }
@@ -588,9 +690,10 @@ export function prepareRealtimeAudioOutput(): void {
 }
 
 /** Pause the active server-owned specialist run before collecting a new turn. */
-export async function pauseActiveAgentRun(): Promise<void> {
-  const ws = await connectRealtime();
-  ws.send(JSON.stringify({ type: "pause_active_agent" }));
+/** Pause the newest job still running for this connection, if any. */
+export function pauseActiveAgentRun(): void {
+  const newest = [...activeAgentJobs].at(-1);
+  if (newest) sendJson({ type: "pause_active_agent", domain: newest[0], jobId: newest[1] });
 }
 
 function isWsOpen(): boolean {
@@ -816,6 +919,11 @@ function stopMicStreaming(keepBackendInput = false): void {
   }
 }
 
+/** Whether a job on the current connection is still running. */
+export function hasPendingAgentJob(): boolean {
+  return activeAgentJobs.size > 0;
+}
+
 export function stopRealtimeChat(options: { closeAudioOutput?: boolean } = {}): void {
   resolveCurrentTurn();
   // Expiring the command-mic window may leave a long answer queued. Let that
@@ -840,11 +948,15 @@ export function stopRealtimeChat(options: { closeAudioOutput?: boolean } = {}): 
 }
 
 function resetRealtimeSocket(): void {
+  replyOpen = false;
+  clearResult();
   if (activeConnectTimer) clearTimeout(activeConnectTimer);
   activeConnectTimer = null;
   activeSessionReady = false;
   backendInputOpen = false;
   activeAgentJobs.clear();
+  jobSignalAt = -Infinity;
+  stopWatchingJobSignals();
   pendingAssistantWork.clear();
   if (!activeWs) return;
 
@@ -915,7 +1027,6 @@ export async function startRealtimeVoiceTurn(
   onError?: (error: string) => void,
   onUserTranscript?: (text: string) => void,
   onAsyncJobStarted?: () => void,
-  onAsyncJobFinished?: () => void,
   options: RealtimeVoiceTurnOptions = {}
 ): Promise<void> {
   // A new wake phrase also interrupts audio left after the previous mic window.
@@ -924,6 +1035,8 @@ export async function startRealtimeVoiceTurn(
   const inheritingReply = assistantSpeakingOutsideTurn;
   const inheritedCompletion = completionVersion;
   resolveCurrentTurn();
+  // An open mic stops the backend's signals.
+  stopWatchingJobSignals();
   if (inheritingReply) completionVersion = inheritedCompletion;
   else stopAndResetAudioPlayback();
   const lifecycleVersion = ++turnLifecycleVersion;
@@ -932,7 +1045,6 @@ export async function startRealtimeVoiceTurn(
   currentOnError = onError;
   currentOnUserTranscript = onUserTranscript;
   currentOnAsyncJobStarted = onAsyncJobStarted;
-  currentOnAsyncJobFinished = onAsyncJobFinished;
   currentOnListeningWindowChange = options.onListeningWindowChange;
   announcements.setBusy(true);
   assistantSpeakingOutsideTurn = false;
