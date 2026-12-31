@@ -40,7 +40,9 @@ Create `.env` files in both `ha-voice-assistant/` and `service/` directories:
 REACT_APP_API_BASE_URL=http://localhost:3005
 ```
 
-#### Backend Environment (`service/.env`)
+#### Backend Settings (`service/settings.json`) and Environment (`service/.env`)
+
+`service/settings.json` is tracked and holds non-secret defaults (Cosmos database/container names, region, schedules) and the hosted telemetry and eval links. Deploy it beside `dist/`; the backend reads it at startup. Keep credentials, account names and device identifiers in `service/.env`. Process environment variables and `.env` override `settings.json`.
 
 **To upgrade a model**, edit [the model catalog](service/src/modelCatalog.ts) in a PR. It maps each deployment to a Foundry region and assigns a deployment and reasoning effort to each role. GPT Live and embeddings use `eus2` (East US 2); chat, delegated reasoning, vision, HA translation and evaluation judges use `eus` (East US). These are application routes, not a list of all models Azure offers. Deploy the named model in the selected resource before rolling out a catalog change.
 
