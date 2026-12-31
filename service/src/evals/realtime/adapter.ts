@@ -19,12 +19,13 @@ export function createRealtimeAdapterWithLoop(selection: string, createLoop: (co
     runtimeInstructions: buildRealtimeTurnInstructions({
       activeRun: { id: "fixture-run", domain: "tv", status: "paused" },
       memoryContext: "[per-turn isolated fixture memory]", interruptedAssistantText: "[interrupted speech]",
+      recentJobs: [{ domain: "tv", request: "[request]", status: "failed", result: "[result]", secondsAgo: 0 }],
     }),
     requireToolCall: LIVE_VOICE_REQUIRE_TOOL_CALL,
     tools: liveVoiceToolDefinitions(REALTIME_TOOLS), limits: REALTIME_EVAL_LIMITS, scope: REALTIME_EVAL_SCOPE,
   });
   return {
-    id: "realtime", version: "realtime-reasoning-simulator-14", scenarios: realtimeScenarios,
+    id: "realtime", version: "realtime-reasoning-simulator-15", scenarios: realtimeScenarios,
     model, promptVersion,
     async execute(input: Scenario, signal: AbortSignal): Promise<Assessment> {
       const scenario = input as Scenario<RealtimeState>;

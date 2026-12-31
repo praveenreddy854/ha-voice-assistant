@@ -102,9 +102,11 @@ run further checks.
   Google receives a 401 and refreshes. Keep this directory when redeploying.
 - A repeated `EXECUTE` request ID returns the original result for 10 minutes
   without acting again. This record is in memory and does not survive a restart.
-- A command reports `SUCCESS` only once Home Assistant shows the new state. It
-  reports `PENDING` if Home Assistant accepted the command but the state has not
-  changed yet.
+- After Home Assistant accepts a command, the service checks for the new state
+  up to five times, 250 ms apart, within the eight-second request deadline.
+  It reports `SUCCESS` when the state matches, `OFFLINE` when Home Assistant
+  shows the device is unavailable, and `transientError` if it cannot verify the
+  new state within that window.
 - Five wrong passwords block linking for 15 minutes for everyone. Limits are
   shared because all requests arrive from the proxy. Existing links keep working.
 - State is polled; Report State and Request Sync are not implemented.

@@ -1,10 +1,10 @@
 import { MODEL_CATALOG, regionForDeployment } from "./modelCatalog";
 import { azureResource, defaultResourceName } from "./azureResource";
-import dotenv from "dotenv";
 import { registerLogSecret } from "./logSanitizer";
 import { type ModelSettings, modelIdentity, parseModelSettings } from "./modelSettings";
+import { loadEnvironment } from "./settings";
 
-dotenv.config();
+loadEnvironment();
 
 // ============================================================================
 // Azure OpenAI
@@ -109,6 +109,13 @@ export const AZURE_OPENAI_REALTIME_API_VERSION =
 // ============================================================================
 
 export const USER_ADDRESS = process.env.USER_ADDRESS;
+
+// ============================================================================
+// Alexa custom skill
+// ============================================================================
+
+/** The Alexa endpoint is not mounted unless this is set. */
+export const ALEXA_SKILL_ID = process.env.ALEXA_SKILL_ID?.trim();
 
 // ============================================================================
 // Azure Speech Service

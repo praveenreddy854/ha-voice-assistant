@@ -1,10 +1,13 @@
 import { z } from "zod";
+import { delay } from "../agents/common/utils";
 import { callHAServiceDirect, fetchAllStates, getHAEntityState } from "../ha";
 import { redactLogText, safeErrorDetails } from "../logSanitizer";
 import type { HassState } from "../types/ha";
 import { DEVICE_KINDS, type DeviceAction, type DeviceKind } from "./devices";
 
 const HA_DEADLINE_MS = 8_000;
+const STATE_CHECK_ATTEMPTS = 5;
+const STATE_CHECK_INTERVAL_MS = 250;
 const REQUEST_ID_TTL_MS = 10 * 60_000;
 // Opaque and immutable. Multi-user support would return the token's own user ID.
 const AGENT_USER_ID = "owner";
@@ -27,7 +30,7 @@ const executeSchema = z.object({
 type ExecuteCommands = z.infer<typeof executeSchema>["commands"];
 
 interface DeviceResult {
-  status: "SUCCESS" | "PENDING" | "OFFLINE" | "ERROR";
+  status: "SUCCESS" | "OFFLINE" | "ERROR";
   errorCode?: string;
   states?: Record<string, unknown>;
 }
@@ -212,19 +215,22 @@ export class GoogleHomeFulfillment {
       return failed("transientError");
     }
 
-    // Home Assistant accepted the command; claim SUCCESS only once the state shows it.
+    // Give asynchronous state updates a short window within the shared request deadline.
+    const expected = Object.assign({}, ...actions.map(({ expectedStates }) => expectedStates));
     try {
-      const after = await getHAEntityState(id, { abortSignal });
-      if (isOffline(after)) return OFFLINE;
-      const current = kind.states(after);
-      if (!current) return failed("transientError");
-      const expected = Object.assign({}, ...actions.map(({ expectedStates }) => expectedStates));
-      return Object.keys(expected).every((key) => current[key] === expected[key])
-        ? { status: "SUCCESS", states: { online: true, ...current } }
-        : { status: "PENDING" };
+      for (let attempt = 0; attempt < STATE_CHECK_ATTEMPTS; attempt += 1) {
+        if (attempt > 0) await delay(STATE_CHECK_INTERVAL_MS, abortSignal);
+        const after = await getHAEntityState(id, { abortSignal });
+        if (isOffline(after)) return OFFLINE;
+        const current = kind.states(after);
+        if (!current) return failed("transientError");
+        if (Object.keys(expected).every((key) => current[key] === expected[key])) {
+          return { status: "SUCCESS", states: { online: true, ...current } };
+        }
+      }
     } catch (error) {
       console.error("[GoogleHome] State verification failed:", safeErrorDetails(error));
-      return failed("transientError");
     }
+    return failed("transientError");
   }
 }

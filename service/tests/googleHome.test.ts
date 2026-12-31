@@ -357,12 +357,45 @@ test("EXECUTE controls the requested entity and returns its state", async (t) =>
     ["http://ha.invalid/api/services/switch/turn_off", { entity_id: SWITCH }]);
 });
 
-test("EXECUTE does not claim success before the state changes", async (t) => {
+test("EXECUTE verifies a delayed state change without repeating the command", async (t) => {
   const home = await setup(t);
   const { access_token } = await home.link();
   home.post.mock.mockImplementation(async () => ({ status: 200, data: [] }));
-  const response = await home.send(access_token, intent("EXECUTE", onOff([LIGHT])));
-  assert.deepEqual(response.body.payload.commands, [{ ids: [LIGHT], status: "PENDING" }]);
+  let checks = 0;
+  home.get.mock.mockImplementation(async (url: string) => {
+    if (!url.endsWith(`/api/states/${LIGHT}`)) {
+      return { status: 200, data: [...home.entities.values()] };
+    }
+    const light = home.entities.get(LIGHT)!;
+    checks += 1;
+    return { status: 200, data: { ...light, state: checks === 1 ? "off" : "on" } };
+  });
+  const request = intent("EXECUTE", onOff([LIGHT]));
+  const [response, duplicate] = await Promise.all([
+    home.send(access_token, request),
+    home.send(access_token, request),
+  ]);
+  assert.deepEqual(response.body.payload.commands, [
+    { ids: [LIGHT], status: "SUCCESS", states: { online: true, on: true } },
+  ]);
+  assert.deepEqual(duplicate.body, response.body);
+  assert.equal(checks, 2);
+  assert.equal(home.post.mock.callCount(), 1);
+});
+
+test("EXECUTE returns a final error if the state remains unchanged", async (t) => {
+  const home = await setup(t);
+  const { access_token } = await home.link();
+  home.post.mock.mockImplementation(async () => ({ status: 200, data: [] }));
+  const request = intent("EXECUTE", onOff([LIGHT]));
+  const response = await home.send(access_token, request);
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.payload.commands, [
+    { ids: [LIGHT], status: "ERROR", errorCode: "transientError" },
+  ]);
+  assert.deepEqual((await home.send(access_token, request)).body, response.body);
+  assert.equal(home.get.mock.callCount(), 6, "discovery plus five state checks");
+  assert.equal(home.post.mock.callCount(), 1);
 });
 
 test("EXECUTE reports a failed state check for the affected device", async (t) => {

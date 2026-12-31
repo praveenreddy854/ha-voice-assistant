@@ -347,6 +347,8 @@ npm run traces:errors
 
 ### Environment Variables
 
+Non-secret values live in `settings.json` under `env`; secrets, account names and device identifiers live in `.env`. The process environment and `.env` override `settings.json` (`src/settings.ts`). See the root [AGENTS.md](../AGENTS.md) for the hosted telemetry, eval and database access rules.
+
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `AZURE_OPENAI_RESOURCE_NAME_EUS` / `AZURE_OPENAI_RESOURCE_NAME_EUS2` | Foundry resource name for each region | - |
@@ -363,6 +365,7 @@ npm run traces:errors
 | `AZURE_SPEECH_KEY` | Azure Speech Service key | - |
 | `AZURE_SPEECH_REGION` | Speech Service region | `eastus` |
 | `APPLE_SHORTCUT_BASE_URL` | Local hostname/IP injected when packaging the Shortcut | - |
+| `ALEXA_SKILL_ID` | Alexa skill accepted by the public Alexa endpoint; unset disables it | - |
 
 ### Prompt Templates
 
@@ -385,6 +388,7 @@ Located in `src/prompts/`:
 | `/` | GET | Operations home with links to evals, telemetry, and performance dashboards |
 | `/api/realtime-chat` | WS | Realtime Voice Agent audio/tool proxy |
 | `/api/integrations/apple-shortcuts/sessions*` | Various | LAN-only, unauthenticated Text Assistant session lifecycle |
+| `/api/integrations/alexa` | POST | Signature-verified Alexa skill endpoint; mounted only when `ALEXA_SKILL_ID` is set |
 | `/api/integrations/google-home*` | Various | Google Home OAuth and fulfillment; mounted only when configured (see `docs/google-home.md`) |
 | `/api/agent/run` | POST | Run registered Specialist agents |
 | `/api/teaching/*` | Various | Teaching mode endpoints |

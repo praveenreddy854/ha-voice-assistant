@@ -23,6 +23,7 @@ import cors from "cors";
 import fs from "fs";
 import path from "path";
 import {
+  ALEXA_SKILL_ID,
   HOME_ASSISTANT_URL,
   HOME_ASSISTANT_TOKEN,
   SPEECH_KEY,
@@ -56,6 +57,7 @@ import { startScheduledTaskFirer, stopScheduledTaskFirer } from "./scheduledTask
 import { startOutDirCleaner } from "./outDirCleaner";
 import { startProactiveReminders } from "./proactiveReminders";
 import { startMemoryConsolidation } from "./memory";
+import { createAlexaRouter } from "./alexaRouter";
 import { createAppleShortcutRouter } from "./appleShortcutRouter";
 import { loadGoogleHomeConfig } from "./googleHome/config";
 import { createGoogleHomeRouter } from "./googleHome/router";
@@ -99,6 +101,17 @@ app.use(
     sessions: appleShortcutSessions,
   })
 );
+
+// Mounted before the global JSON parser because Alexa signs the raw body.
+if (ALEXA_SKILL_ID) {
+  app.use(
+    "/api/integrations/alexa",
+    createAlexaRouter({
+      skillId: ALEXA_SKILL_ID,
+      sessions: new TextAssistantSessionManager(),
+    })
+  );
+}
 
 const googleHomeConfig = loadGoogleHomeConfig();
 if (googleHomeConfig) {

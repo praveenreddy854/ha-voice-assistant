@@ -712,7 +712,7 @@ function sendJson(payload: Record<string, unknown>): void {
 function syncConversationHistory(): void {
   if (activeSessionReady) {
     const history = messageHistoryManager.getSessionHistory();
-    sendJson({ type: "conversation_history", history, sentAt: Date.now() });
+    sendJson({ type: "conversation_history", history, sentAt: Date.now(), conversationId: messageHistoryManager.getConversationId() });
   }
 }
 

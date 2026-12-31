@@ -12,7 +12,7 @@ import { localDay, shiftDay } from "../src/evals/analytics";
 import { referenceAssessments } from "../src/evals/references";
 import { evalAgents } from "../src/evals/registry";
 import { EvalStore } from "../src/evals/store";
-import type { Assessment, EvalBatch, EvalRun, Grade, Scenario, Verdict } from "../src/evals/types";
+import type { Assessment, EvalAlert, EvalBatch, EvalRun, Grade, Scenario, Verdict } from "../src/evals/types";
 import { runWorker, type EvalJob } from "../src/evals/worker";
 
 configureTestProviders();
@@ -59,8 +59,14 @@ test("worker runs and persists the selected simulated adapter with isolated per-
     },
   }));
   let judgeCalls = 0;
+  const checked: string[] = [];
   globalThis.fetch = async (url, init) => {
-    const packet = JSON.parse(messageText(readModelRequest(url, init), "user")) as { evidencePacket: Assessment };
+    const request = readModelRequest(url, init), text = messageText(request, "user");
+    if (text === "Reply OK.") {
+      checked.push((request as typeof request & { model: string }).model);
+      return Response.json({ id: "check", created_at: 1, model: "test", output: [], usage: { input_tokens: 1, output_tokens: 1 } });
+    }
+    const packet = JSON.parse(text) as { evidencePacket: Assessment };
     assert.equal(packet.evidencePacket.agentId, "scheduled_task");
     judgeCalls++;
     return judged(packet.evidencePacket);
@@ -73,6 +79,7 @@ test("worker runs and persists the selected simulated adapter with isolated per-
   await runWorker(job, store);
   assert.equal(create.mock.callCount(), 1);
   assert.equal(judgeCalls, 1);
+  assert.deepEqual(checked, [MODEL_CATALOG.offlineJudge.model, "assessed-deployment"]);
   assert.equal(job.status, "completed");
   const runs = await store.list<EvalRun>("runs");
   assert.equal(runs.length, 1);
@@ -134,3 +141,65 @@ test("calibration worker grades only this agent's references without constructin
   assert.equal((await store.list("runs")).length, 0);
   assert.equal(job.status, "completed");
 }));
+
+const openAlertKeys = async (store: EvalStore) =>
+  (await store.list<EvalAlert>("alerts")).filter(alert => !alert.resolvedAt).map(alert => alert.key).sort();
+const recordedFixture = (agentId: string) => async (sessionId: string): Promise<Assessment> => ({
+  agentId, mode: "recorded", sourceSessionId: sessionId, request: "Fixture request", finalResponse: "Done",
+  startedAt: "2026-12-26T12:00:00Z", coverage: "partial", evidence: [{ id: "e1", kind: "final", text: "Fixture outcome" }],
+});
+
+test("an incomplete batch raises only its batch alert, which the next completed batch resolves", t => withWorkerStore(t, async store => {
+  const load = t.mock.method(evalAgents.realtime, "loadRecorded", async () => { throw new Error("Source unavailable"); });
+  globalThis.fetch = async (url, init) =>
+    judged((JSON.parse(messageText(readModelRequest(url, init), "user")) as { evidencePacket: Assessment }).evidencePacket);
+  const job: EvalJob = { id: "incomplete-worker", agentId: "realtime", mode: "recorded", sessionIds: ["source"] };
+  await assert.rejects(runWorker(job, store), /incomplete evals/);
+  const alerts = await store.list<EvalAlert>("alerts");
+  assert.deepEqual(alerts.map(alert => [alert.key, alert.batchId]), [["realtime:incomplete", job.batchId]]);
+  assert.equal((await store.read<EvalJob>("jobs", job.id))?.status, "failed");
+  load.mock.mockImplementation(recordedFixture("realtime"));
+  await runWorker({ ...job, id: "recovered-worker", batchId: undefined, status: undefined, error: undefined }, store);
+  assert.deepEqual(await openAlertKeys(store), []);
+}));
+
+test("a worker failure outside a batch stays open until the same agent completes a batch", t => withWorkerStore(t, async store => {
+  t.mock.method(evalAgents.realtime, "createAdapter", async () => { throw new Error("Configure the assessed model"); });
+  t.mock.method(evalAgents.realtime, "loadRecorded", recordedFixture("realtime"));
+  t.mock.method(evalAgents.scheduled_task, "loadRecorded", recordedFixture("scheduled_task"));
+  const references = referenceAssessments("realtime");
+  globalThis.fetch = async (url, init) => {
+    const { evidencePacket } = JSON.parse(messageText(readModelRequest(url, init), "user")) as { evidencePacket: Assessment };
+    const reference = references.find(({ assessment }) => assessment.evidence[0].id === evidencePacket.evidence[0].id
+      && assessment.request === evidencePacket.request);
+    return judged(evidencePacket, reference?.expected);
+  };
+  await assert.rejects(runWorker({ id: "scheduled-failure", agentId: "realtime", mode: "simulated", scheduledDay: localDay() }, store), /Configure/);
+  const [failure, ...others] = await store.list<EvalAlert>("alerts");
+  assert.equal(others.length, 0);
+  assert.equal(failure.key, "realtime:worker-failure");
+  assert.equal(failure.batchId, "scheduled-failure");
+  assert.equal(failure.message, "Configure the assessed model");
+
+  await runWorker({ id: "other-agent", agentId: "scheduled_task", mode: "recorded", sessionIds: ["source"] }, store);
+  assert.deepEqual(await openAlertKeys(store), ["realtime:worker-failure"]);
+  // Calibration checks the judge without running the assessed agent or a batch.
+  await runWorker({ id: "calibration", agentId: "realtime", mode: "calibrate" }, store);
+  assert.deepEqual(await openAlertKeys(store), ["realtime:worker-failure"]);
+  await runWorker({ id: "on-demand", agentId: "realtime", mode: "recorded", sessionIds: ["source"] }, store);
+  assert.ok((await store.read<EvalAlert>("alerts", failure.id))?.resolvedAt);
+  assert.deepEqual(await openAlertKeys(store), []);
+}));
+
+test("a worker that dies during a batch raises one alert whichever recovery runs first", async t => {
+  for (const batchFirst of [false, true]) await withWorkerStore(t, async store => {
+    const job: EvalJob = { id: "killed-worker", agentId: "tv", mode: "simulated", status: "running", batchId: "killed-batch" };
+    await store.write("jobs", job);
+    await store.write<EvalBatch>("batches", { id: "killed-batch", jobId: job.id, agentId: "tv", mode: "simulated", attempt: "scheduled",
+      startedAt: "2026-12-26T12:00:00Z", status: "running", runIds: [] });
+    if (batchFirst) await store.recoverInterruptedBatches();
+    await store.failJob(job, "Eval worker stopped before finishing");
+    await store.recoverInterruptedBatches();
+    assert.deepEqual(await openAlertKeys(store), [batchFirst ? "tv:incomplete" : "tv:worker-failure"]);
+  });
+});

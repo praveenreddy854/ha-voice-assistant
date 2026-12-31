@@ -111,11 +111,17 @@ export class RealtimeEnvironment {
     if (!turn) throw new Error(`No fixture user turn ${index}`);
     if (this.current && this.current.finalResponse === undefined) throw new Error("Previous fixture user turn has not completed");
     if (turn.pauseBefore && this.state.activeRun?.status === "running") this.state.activeRun.status = "paused";
+    if (turn.jobEndsBefore && this.state.activeRun) {
+      const { domain, prompt } = this.state.activeRun;
+      (this.state.recentJobs ??= []).push({ domain, request: prompt, ...turn.jobEndsBefore });
+      this.state.activeRun = undefined;
+    }
     this.current = { index, initialRun: structuredClone(this.state.activeRun), calls: [], followup: false, spokeBeforeFollowup: false };
     this.turns.push(this.current);
     this.turnMemoryContext = this.memoryContext(this.findMemories(turn.text));
     const instructions = buildRealtimeTurnInstructions({
       activeRun: this.state.activeRun?.status === "cancelled" ? undefined : this.state.activeRun,
+      recentJobs: this.state.recentJobs,
     });
     this.record({ kind: "initial", text: json({ turn: index, userText: turn.text, responseInstructions: instructions, memoryContext: this.turnMemoryContext }) });
     return instructions;

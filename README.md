@@ -40,7 +40,9 @@ Create `.env` files in both `ha-voice-assistant/` and `service/` directories:
 REACT_APP_API_BASE_URL=http://localhost:3005
 ```
 
-#### Backend Environment (`service/.env`)
+#### Backend Settings (`service/settings.json`) and Environment (`service/.env`)
+
+`service/settings.json` is tracked and holds non-secret defaults (Cosmos database/container names, region, schedules) and the hosted telemetry and eval links. Deploy it beside `dist/`; the backend reads it at startup. Keep credentials, account names and device identifiers in `service/.env`. Process environment variables and `.env` override `settings.json`.
 
 **To upgrade a model**, edit [the model catalog](service/src/modelCatalog.ts) in a PR. It maps each deployment to a Foundry region and assigns a deployment and reasoning effort to each role. GPT Live and embeddings use `eus2` (East US 2); chat, delegated reasoning, vision, HA translation and evaluation judges use `eus` (East US). These are application routes, not a list of all models Azure offers. Deploy the named model in the selected resource before rolling out a catalog change.
 
@@ -111,8 +113,27 @@ the HTTP listener start.
 Each job has a unique `id`, `entityId`, `cron`, optional IANA `timezone`, `conditions`
 and an `announcement`. Set `enabled: false` to disable a job. Every condition must
 match; conditions compare `state` or `attributes.<name>` using `equals` or
-`notEquals` against a string, number or boolean. Missing attributes and
-unknown/unavailable devices do not trigger announcements.
+`notEquals` against a string, number or boolean, or using `greaterThan` or
+`lessThan` (both exclusive) against a JSON number. Missing attributes and
+unknown/unavailable devices do not trigger announcements. Numeric operators
+parse Home Assistant's string states as decimal numbers; empty or non-numeric
+readings never match.
+
+For example, announce when a temperature stays above 28 for five minutes:
+
+```json
+{
+  "id": "example-high-temperature",
+  "cron": "*/30 * * * * *",
+  "entityId": "sensor.example_temperature",
+  "conditions": [{ "field": "state", "operator": "greaterThan", "value": 28 }],
+  "minStateDurationSeconds": 300,
+  "announcement": "The temperature has been above 28 degrees for five minutes."
+}
+```
+
+For a door left open, use `{ "field": "state", "operator": "equals", "value": "on" }`
+on its `binary_sensor` entity with `minStateDurationSeconds`.
 
 Five-field cron expressions run at minute precision; six fields include seconds:
 `* * * * * *` runs every second, `*/30 * * * * *` every 30 seconds, and
@@ -126,6 +147,17 @@ timestamp. Switching off cancels an on-state condition without a pending browser
 timer. `announcementPolicy` defaults to `oncePerState`, which announces once per
 state episode per service process; `everyMatch` announces on every matching cron
 run, useful for daily checks. Episode deduplication resets on service restart.
+
+Jobs with a `greaterThan` or `lessThan` condition instead measure an episode as
+the time all conditions have held, so a changing value neither restarts the
+duration nor repeats the announcement. `oncePerState` announces again only after
+a reading that fails the conditions. An unavailable or non-numeric reading
+restarts the duration but does not by itself allow another announcement. The
+duration starts from `last_updated` at the first matching poll; crossings between
+polls are not seen, so poll more often than the shortest change that matters. A
+value already past the threshold at startup is announced. There is no hysteresis:
+a value hovering around the threshold can announce on each crossing, which a
+positive `minStateDurationSeconds` reduces.
 
 Monitor reads, snapshot capture/persistence, and reminder Cosmos queries time out after 10 seconds.
 Cosmos initialization and operations receive shutdown cancellation; a failed initialization can retry on a later tick. Each job skips ticks while a previous run
@@ -250,6 +282,12 @@ through the `Ask Assistant` personal Shortcut. The checked-in workflow contains
 a local-URL placeholder; local packaging injects that URL and produces an
 ignored, signed `.shortcut` file. See
 [`docs/apple-shortcuts.md`](docs/apple-shortcuts.md) for setup and safety notes.
+
+### Alexa Skill
+
+An optional private Alexa custom skill sends spoken commands to the same
+assistant. See [`docs/alexa-skill.md`](docs/alexa-skill.md) for setup and for
+exposing only its verified endpoint.
 
 ### Google Home
 

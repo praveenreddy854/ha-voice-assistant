@@ -30,3 +30,7 @@ The application automatically stops listening after a command to reduces the COG
 1. Stay inside the correct folder (front-end vs back-end).
 2. Front-end never calls Home Assistant directly—use the server API.
 3. Use TypeScript everywhere.
+
+## Settings, telemetry, evals and database
+
+Non-secret configuration and the hosted telemetry/eval links are in `service/settings.json`. Follow the "Settings, telemetry, evals and database" section of [AGENTS.md](AGENTS.md) for when to read them and the access rules.
