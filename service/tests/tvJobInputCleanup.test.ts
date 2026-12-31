@@ -33,15 +33,16 @@ before(async () => {
   configureTestProviders();
   process.env.CAMERA_ON_DEVICE = "true";
   const utils = requireModule("../src/agents/common/utils") as typeof import("../src/agents/common/utils");
+  const latest = async () => screenshotAvailable
+    ? { base64: "c3ludGhldGlj", contentType: "image/jpeg", filePath: "/synthetic/frame.jpg", capturedAt: Date.now() }
+    : undefined;
   const stubs: Record<string, unknown> = {
     "../src/agents/common/rtspCapture": {
       isRtspMode: () => rtspMode,
       startRtspCapture: async (id: string) => { started.add(id); },
       stopRtspCapture: (id: string) => { stopped.add(id); },
     },
-    "../src/agents/common/screenshotStore": { getLatestScreenshot: async () => screenshotAvailable
-      ? { base64: "c3ludGhldGlj", contentType: "image/jpeg", filePath: "/synthetic/frame.jpg" }
-      : undefined },
+    "../src/agents/common/screenshotStore": { getLatestScreenshot: latest, waitForScreenshot: latest },
     "../src/agents/common/utils": { ...utils, delay: async () => {} },
   };
   for (const [name, exports] of Object.entries(stubs)) {

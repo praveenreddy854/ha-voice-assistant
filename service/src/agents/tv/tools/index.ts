@@ -4,6 +4,7 @@ import { ToolDefinition } from "../../core/agentLoop";
 import { TvToolName, TvToolArguments } from "../types";
 import { ToolExecutionContext, ToolExecutionResult, TvToolDefinition } from "./types";
 
+import * as adjustCamera from "./adjustCamera";
 import * as clickPowerButton from "./clickPowerButton";
 import * as mediaControl from "./mediaControl";
 import * as clickSelectButton from "./clickSelectButton";
@@ -33,6 +34,7 @@ import {
 // ============================================================================
 
 const ALL_TOOLS = [
+  adjustCamera,
   clickPowerButton,
   mediaControl,
   clickSelectButton,
@@ -92,7 +94,7 @@ const TOOLS_REQUIRING_DEVICE_ON = new Set<string>([
   "launch_app",
 ]);
 
-const DEVICE_COMMAND_TOOLS = new Set<string>([
+export const DEVICE_COMMAND_TOOLS = new Set<string>([
   "click_power_button",
   "media_control",
   "click_select_button",
@@ -234,6 +236,8 @@ export function getToolActionSummary(
   args: Record<string, unknown>
 ): string {
   switch (toolName) {
+    case "adjust_camera":
+      return `Adjust camera: ${args.request || "request"}`;
     case "click_power_button":
       return `Set power ${args.desired_state ?? "(target required)"}`;
     case "media_control":

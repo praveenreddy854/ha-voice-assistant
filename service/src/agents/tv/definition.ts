@@ -27,18 +27,21 @@ import {
   executeTool as executeTvTool,
   ToolExecutionContext as TvToolContext,
   TV_TOOLS,
+  DEVICE_COMMAND_TOOLS,
   TOOLS_NEEDING_EXTERNAL_INPUT,
   getToolActionSummary,
 } from "./tools";
+import { wakeDevice } from "./tools/wakeDevice";
 import type { TargetResolutionState } from "./tools/types";
 import { TvToolName, TvToolArguments, TvAgentStep } from "./types";
-import { getKnownDeviceStates, callHAServiceDirect } from "../../ha";
+import { getKnownDeviceStates } from "../../ha";
 import {
   HOME_ASSISTANT_TOKEN,
   HOME_ASSISTANT_URL,
   TV_AGENT_DEVICES,
 } from "../../config";
 import { delay } from "../common/utils";
+import { cropScreenshot, type ScreenshotRegion } from "../common/screenshotStore";
 import { saveScreenshotToServerFile } from "./screenshotSaver";
 import { saveTvFlowMemory } from "./flowMemory";
 import { HassState } from "../../types/ha";
@@ -82,9 +85,7 @@ async function ensureDeviceAwake(): Promise<{ woken: boolean; state: string }> {
       console.log(
         `[TV Agent] Device in ${mediaPlayer.state}, sending wakeup to ${remoteEntity.entity_id}`
       );
-      await callHAServiceDirect("remote", "send_command", remoteEntity.entity_id, {
-        command: "wakeup",
-      });
+      await wakeDevice(remoteEntity.entity_id, remoteEntity.state, getTvToolContext());
       await delay(2500);
 
       // Verify state after wake
@@ -203,6 +204,7 @@ function buildTools(): ToolDefinition[] {
             runContext?.sessionState?.set("tv.targetResolution", targetResolution);
           }
           context.targetResolution = targetResolution;
+          context.screenChangedAt = runContext?.sessionState?.get("screen.changedAt") as number | undefined;
           const result = await executeTvTool(
             toolName as TvToolName,
             args as unknown as TvToolArguments,
@@ -256,6 +258,10 @@ function buildTools(): ToolDefinition[] {
             toolSuccess: false,
           };
         } finally {
+          if (toolName === "adjust_camera" ||
+              (DEVICE_COMMAND_TOOLS.has(toolName) && toolName !== "get_device_state")) {
+            runContext?.sessionState?.set("screen.changedAt", Date.now());
+          }
           toolExecutionState.activeTool = null;
         }
       };
@@ -437,8 +443,9 @@ export const tvAgentDefinition: AgentDefinition = {
         "Do NOT interpret a black screenshot as a valid TV state.";
     }
 
-    const finalBase64 = base64;
-    const finalContentType = contentType;
+    const region = pending.args.region as ScreenshotRegion | undefined;
+    const finalBase64 = region ? await cropScreenshot(base64, region) : base64;
+    const finalContentType = region ? "image/jpeg" : contentType;
     const observation = `Screenshot captured. Analyze the image to determine the next action.${standbyWarning}`;
 
     // Store latest screenshot so sub-agents (typing, navigation) can access it

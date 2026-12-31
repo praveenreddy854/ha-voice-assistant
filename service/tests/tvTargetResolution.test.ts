@@ -131,3 +131,28 @@ test("a rejected inventory request keeps the named TV unresolved until its own l
   assert.equal((await read("example_tv", ctx)).toolSuccess, true);
   assert.equal((await press("remote.example_tv")).toolSuccess, true);
 });
+
+test("a remote or media-player entity ID resolves the same target as its bare name", async t => {
+  t.mock.method(axios, "get", async () => ({ status: 200, data: [state("remote.example_tv"), state("media_player.example_tv")] }));
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify(state("remote.example_tv"))));
+  t.mock.method(axios, "post", async () => ({ status: 200, data: [] }));
+  for (const name of ["remote.example_tv", "media_player.example_tv"]) {
+    const ctx = context();
+    assert.equal((await read(name, ctx)).toolSuccess, true);
+    assert.equal(ctx.targetResolution!.unresolvedDeviceNames.size, 0);
+    const wake = await executeTool("click_power_button", { remote_entity_id: "remote.example_tv", desired_state: "on", reason: "Wake" }, ctx);
+    assert.equal(wake.toolSuccess, true);
+  }
+});
+
+test("an entity ID for an absent TV stays unresolved until that TV is found", async t => {
+  let available = false;
+  t.mock.method(axios, "get", async () => ({ status: 200, data: [state("remote.example_tv_2"), ...(available ? [state("remote.example_tv")] : [])] }));
+  const ctx = context();
+  assert.equal((await read("remote.example_tv", ctx)).toolSuccess, false);
+  await read("remote.example_tv_2", ctx);
+  assert.equal(ctx.targetResolution!.unresolvedDeviceNames.size, 1);
+  available = true;
+  assert.equal((await read("example_tv", ctx)).toolSuccess, true);
+  assert.equal(ctx.targetResolution!.unresolvedDeviceNames.size, 0);
+});

@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { TvToolDefinition, ToolExecutionContext, ToolExecutionResult } from "./types";
+import { screenRegionSchema, TvToolDefinition, ToolExecutionContext, ToolExecutionResult } from "./types";
 
 export const inputSchema = z.object({
+  region: screenRegionSchema,
   reason: z.string().describe(
     "Why you need a screenshot (e.g., 'to verify search results', 'to locate the next menu item')."
   ),

@@ -6,13 +6,10 @@
 - If the command and service are clear from this skill, execute them directly without searching.
 - If a command/service is unclear or fails, call `web_search` with the documentation or component-source URL and inspect the result before retrying.
 
-## Mandatory State Guard
-Before every command after the initial power action:
-1. Check `remote.appletv` with `get_device_state` (Home Assistant `GET /api/states/remote.appletv`).
-2. If its state is `off`, power it on with `remote.send_command` and command `wakeup`.
-3. Only then execute the requested navigation, playback, typing, or app command.
-
-The server also enforces this check immediately before command tools so a device that powers off mid-flow is woken before the next action.
+## Power State
+- Check `remote.appletv` once with `get_device_state` before the first command.
+- `off` means Home Assistant is not connected to the device and silently drops remote commands. `click_power_button` with `desired_state: "on"` connects with `remote.turn_on`, then sends `wakeup`.
+- The server repeats this check immediately before every command tool and wakes the device if it powered off mid-flow. Do not call `get_device_state` before each command.
 
 If a power, playback, or app command is accepted but the expected state does not change, or a result is `PARTIAL`/`UNKNOWN`, call `web_search` with the Apple TV Home Assistant Core source URL before retrying another Apple TV command.
 
@@ -75,4 +72,4 @@ Each Apple TV creates three entities:
 - Pressing Home always returns to the Apple TV home screen regardless of what app is open.
 - Long-press Menu (hold_secs=1) to force-quit an unresponsive app back to the home screen.
 - Apple TV remembers the last position within apps — reopening an app resumes where you left off.
-- Power on with `wakeup` command; power off with `suspend` command.
+- Power on with `remote.turn_on`, then the `wakeup` command; power off with `suspend` command.

@@ -75,6 +75,7 @@ export class TvEnvironment {
       if (command && tool !== "click_power_button" && !s.power) { s.power = true; observation += "Device state preflight: powered on successfully. "; }
       switch (tool) {
         case "get_device_state": observation += JSON.stringify(this.deviceStates()); break;
+        case "adjust_camera": observation = "Camera movement accepted. Request a screenshot to check the view."; break;
         case "get_latest_screenshot": image = await this.screenshot(); observation = "Current screen image attached."; break;
         case "click_power_button": s.power = args.desired_state === "on"; observation += JSON.stringify(this.deviceStates()); break;
         case "launch_app":

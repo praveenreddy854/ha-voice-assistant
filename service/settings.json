@@ -27,6 +27,7 @@
     "GPT_LIVE_VOICE": "marin",
     "AZURE_SPEECH_REGION": "eastus",
     "TV_DEFAULT_WAIT_MS": 1500,
+    "RTSP_FRAME_DELAY_MS": 5000,
     "AZURE_COSMOS_DATABASE": "HomeAssistant",
     "AZURE_COSMOS_CONTAINER": "DeviceStates",
     "AZURE_COSMOS_CRON_JOBS_CONTAINER": "cron-jobs",

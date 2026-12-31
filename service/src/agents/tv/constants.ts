@@ -37,7 +37,9 @@ export const TV_AGENT_INSTRUCTIONS = loadTvAgentInstructions();
 export const TV_AGENT_MAX_ITERATIONS_CAP = (() => {
   const parsed = Number.parseInt(process.env.TV_AGENT_MAX_ITERATIONS ?? "", 10);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    return 20;
+    // A search takes about 25 steps: wake, launch, frame the camera, then
+    // alternate navigation with screenshots.
+    return 40;
   }
   return Math.max(1, Math.trunc(parsed));
 })();
