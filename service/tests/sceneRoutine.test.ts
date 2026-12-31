@@ -5,7 +5,7 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import axios from "axios";
 import express from "express";
-import type { HAAuthorizer } from "../src/assistantPolicy";
+import { confirmationRequest, type HAAuthorizer } from "../src/assistantPolicy";
 import type { HassState } from "../src/types/ha";
 import { configureTestProviders, messageText, readModelRequest, toolResponse } from "./helpers/agentFixtures";
 
@@ -18,6 +18,7 @@ const HOME = [
   state("scene.cloud", "Cloud"),
   state("scene.offline", "Offline", { entity_id: ["light.den"] }, "unavailable"),
   state("script.bedtime", "Bedtime", {}, "off"),
+  state("media_player.den", "Den Player", {}, "idle"),
   state("light.den", "Den Light", {}, "on"),
   state("light.hall", "Hall Light", {}, "on"),
   state("lock.front_door", "Front Door", {}, "unlocked"),
@@ -157,13 +158,15 @@ test("no match, invented, unavailable and rejected activations are not reported 
   });
   for (const [entityId, reason] of [["scene.invented", /has no scene\.invented/], ["scene.offline", /unavailable/]] as const) {
     await t.test(entityId, async (t) => {
-      const f = await fixture(t, { steps: [activate(entityId), done(false, "Not available.")] });
+      const f = await fixture(t, { steps: [activate(entityId), done()] });
       const { executeSceneRoutineTool } = await import("../src/agents/scene-routine/tools");
       const { withSceneRoutineRun } = await import("../src/agents/scene-routine/run");
-      const direct = await withSceneRoutineRun({ request: "x", authorize: allow, attempted: new Set(), outcomes: [] },
+      const direct = await withSceneRoutineRun({ request: "x", authorize: allow, attempted: false, outcomes: [] },
         () => executeSceneRoutineTool("activate_scene_or_script", { entityId }));
       assert.match(direct.message, reason);
-      assert.equal((await f.run("x", allow)).success, false);
+      const result = await f.run("x", allow);
+      assert.equal(result.success, false);
+      assert.match(result.message, reason);
       assert.deepEqual(f.posts, []);
     });
   }
@@ -178,8 +181,10 @@ test("no match, invented, unavailable and rejected activations are not reported 
 test("identically named entries need the user to choose", async (t) => {
   const home = [state("scene.relax", "Relax", { entity_id: ["light.den"] }), state("script.relax", "Relax", {}, "off")];
   await t.test("ambiguous", async (t) => {
-    const f = await fixture(t, { home, steps: [activate("scene.relax"), done(false, "The scene or the script?")] });
-    assert.deepEqual(await f.run("Relax", allow), { success: false, message: "The scene or the script?" });
+    const f = await fixture(t, { home, steps: [activate("scene.relax"), done()] });
+    const result = await f.run("Relax", allow);
+    assert.equal(result.success, false);
+    assert.match(result.message, /scene.relax, script.relax.*Which one should I activate\?$/);
     assert.deepEqual(f.posts, []);
   });
   await t.test("specified", async (t) => {
@@ -232,5 +237,43 @@ test("tools refuse to act without a channel that can confirm", async (t) => {
   const { executeSceneRoutineTool } = await import("../src/agents/scene-routine/tools");
   const result = await executeSceneRoutineTool("activate_scene_or_script", { entityId: "scene.movie_time" });
   assert.equal(result.success, false);
+  assert.deepEqual(f.posts, []);
+});
+
+
+test("a scene or script and its extras are approved and dispatched as one plan", async (t) => {
+  for (const entityId of ["scene.movie_time", "script.bedtime"]) await t.test(entityId, async (t) => {
+    const step: Step = ["activate_scene_or_script", { entityId, actions: ["unlock the front door"] }];
+    const plan = { url_path: "lock/unlock", entity_id: "lock.front_door" };
+    const f = await fixture(t, { steps: [step, done(), step, step, done()], plan });
+    const name = entityId.startsWith("scene") ? "Movie Time" : "Bedtime";
+    const prompt = `Activate ${name} and unlock the front door`;
+    let key: string | undefined;
+    const blocked = await f.run(prompt, async (actions) => {
+      const review = confirmationRequest(actions)!;
+      key = review.key;
+      assert.match(review.summary, new RegExp(name));
+      assert.match(review.summary, /unlock "Front Door"/);
+      return `Please confirm: should I ${review.summary}?`;
+    });
+    assert.equal(blocked.success, false);
+    assert.deepEqual(f.posts, []);
+
+    const allowed = await f.run(prompt, async (actions) => {
+      assert.equal(confirmationRequest(actions)?.key, key);
+      assert.deepEqual(f.posts, []);
+      return undefined;
+    });
+    assert.equal(allowed.success, true);
+    assert.deepEqual(f.posts, [`${entityId.split(".")[0]}/turn_on ${entityId}`, "lock/unlock lock.front_door"]);
+  });
+});
+
+test("failed effect tool preparation cannot be turned into model success", async (t) => {
+  const f = await fixture(t, { steps: [activate("scene.movie_time"), done()] });
+  t.mock.method(axios, "get", async () => { throw new Error("Home Assistant unavailable"); });
+  const result = await f.run("Movie time");
+  assert.equal(result.success, false);
+  assert.match(result.message, /could not prepare or complete/);
   assert.deepEqual(f.posts, []);
 });

@@ -360,19 +360,37 @@ test("async job completion keeps its delegation ID and follows the acceptance ac
   cleanup(fixture);
 });
 
-test("a protected opening still requires confirmation before a job is started", async (t) => {
+test("first-turn model confirmation cannot send a protected opening request", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let output = "";
+  let requestsSent = 0;
   const fixture = proxyFixture(async (_request, _instructions, _tools, execute) => {
-    output = await execute("execute_home_assistant_command", { command: "open the garage" });
-    return "Please confirm: open the garage?";
+    output = await execute("execute_home_assistant_command", { command: "open the garage", confirmed: true });
+    return "On it.";
+  }, {
+    startActiveRun: (job: Message) => {
+      const run = { id: "garage-job", prompt: job.prompt };
+      void job.execute(run).then((result: Message) => job.onComplete(result, run));
+      return { jobId: "garage-job" };
+    },
+  }, {
+    executeHomeAssistantCapability: async (_command: string, { authorize }: Message) => {
+      const refusal = await authorize([{ key: "garage", description: "open the garage", needsConfirmation: true }]);
+      if (refusal) return { success: false, message: refusal };
+      requestsSent++;
+      return { success: true, message: "Home Assistant accepted the command." };
+    },
   });
+  t.after(() => cleanup(fixture));
   fixture.client.receive({ type: "user_text", text: "open the garage" });
   t.mock.timers.tick(800);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.match(output, /confirmation_required/);
-  assert.ok(!fixture.client.sent.some((event) => event.type === "async_job_started"));
-  cleanup(fixture);
+  assert.match(output, /garage-job/);
+  assert.equal(requestsSent, 0);
+  assert.ok(fixture.azure.sent.some((event) => /Please confirm: should I open the garage/.test(event.content)));
+  fixture.azure.receive({ type: "session.output_transcript.delta", delta: "Please confirm: should I open the garage?" });
+  t.mock.timers.tick(2500);
+  assert.ok(fixture.client.sent.some((event) => event.type === "response_done" && event.followupExpected));
 });
 
 test("a disconnected session cannot speak a late async result into the next session", async (t) => {
@@ -1079,10 +1097,10 @@ test("a spoken scene phrase reaches the SceneRoutineAgent and asks before protec
   }, { executeSceneRoutineCapability: capability, executeHomeAssistantCapability: capability });
   t.after(() => cleanup(fixture));
   fixture.client.receive({ type: "input_start" }); // Keep the session open while time advances.
-  const say = async (...next: Array<[string, Message]>) => {
+  const say = async (text: string, ...next: Array<[string, Message]>) => {
     calls = next;
     fixture.azure.sent = [];
-    fixture.client.receive({ type: "user_text", text: "phrase" });
+    fixture.client.receive({ type: "user_text", text });
     t.mock.timers.tick(800);
     for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
     return fixture.azure.sent.filter((event) => event.type === "session.commentary.append").map((event) => event.content).join("");
@@ -1093,34 +1111,32 @@ test("a spoken scene phrase reaches the SceneRoutineAgent and asks before protec
   for (const call of [scene, direct]) {
     executed.length = 0;
     script = "script.good_night";
-    // A confirmed flag nobody asked for, or set in the turn that asked, is not trusted.
-    assert.match(await say(call(true), call(true)), /Please confirm: should I run the script/);
+    fixture.client.receive({ type: "conversation_history", history: [], conversationId: "browser" });
+    // A confirmed flag cannot stand in for a user answer.
+    assert.match(await say("good night", call(true), call(true)), /Please confirm: should I run the script/);
+    await say("maybe", call(true));
     assert.deepEqual(executed, []);
-    // An approval covers only the action the user was asked about.
+    // An actual yes covers only the exact plan the user was asked about.
     script = "script.other";
-    await say(call(true));
+    await say("yes", call(true));
     assert.deepEqual(executed, []);
     // An expired approval is asked again.
     t.mock.timers.tick(120_000);
-    assert.match(await say(call(true)), /Please confirm/);
+    assert.match(await say("yes", call(true)), /Please confirm/);
     assert.deepEqual(executed, []);
     fixture.client.receive({ type: "conversation_history", history: [], conversationId: "another-browser" });
-    await say(call(true));
+    await say("yes", call(true));
     assert.deepEqual(executed, [], "another conversation cannot answer the question");
     fixture.client.receive({ type: "conversation_history", history: [], conversationId: "browser" });
-    await say(call(true));
-    fixture.client.receive({ type: "conversation_history", history: [], conversationId: "browser" });
-    await say(call(true));
+    await say("good night", call());
+    await say("yes", call(true), call(true));
     assert.match(runtime, /"status":"failed","result":"This needs confirmation.*Please confirm/);
-    assert.deepEqual(executed, ["good night:script.other"]);
-    // It is consumed by one run.
-    await say(call(true));
-    assert.equal(executed.length, 1);
+    assert.deepEqual(executed, ["good night:script.other"], "one answer authorizes a single run");
   }
   assert.ok(domains.includes("scene_routine") && domains.includes("home_assistant"));
 
   script = "scene.movie";
-  const spoken = await say(scene());
+  const spoken = await say("movie time", scene());
   assert.match(spoken, /Home Assistant accepted scene\.movie/);
   assert.doesNotMatch(spoken, /exactly "Done/);
 });

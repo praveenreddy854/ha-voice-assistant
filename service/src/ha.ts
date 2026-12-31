@@ -95,6 +95,8 @@ export interface HAExecutionOptions {
   authorize?: HAAuthorizer;
   /** Attempt independent steps after one fails. Plans with waits still stop. */
   continueOnFailure?: boolean;
+  /** A validated scene or script to execute before the translated routine actions. */
+  beforePlan?: HassServiceCommand;
 }
 
 async function waitForRunPermission(
@@ -454,9 +456,13 @@ async function executeHACommandInternal(
       return { success: false, message, data: generatedHaBody };
     }
     const {
-      body: haBody,
+      body: normalizedBody,
       normalizedCount: mediaTransportNormalizedCount,
     } = normalizeMediaTransportCommands(generatedHaBody);
+
+    const haBody = options?.beforePlan
+      ? [options.beforePlan, ...(Array.isArray(normalizedBody) ? normalizedBody : [normalizedBody])]
+      : normalizedBody;
 
     span.setAttribute("ha.command.generated_body", JSON.stringify(generatedHaBody));
     span.setAttribute("ha.command.final_body", JSON.stringify(haBody));
@@ -517,7 +523,7 @@ async function authorizeHAPlan(
     .filter((command) => command.url_path !== INTERNAL_WAIT_URL_PATH && !command.url_path.startsWith("states/"));
   if (writes.length === 0) return undefined;
   const states = new Map((await fetchAllStates(options)).map((state) => [state.entity_id, state]));
-  return options.authorize(writes.map((command) => reviewHAAction(command, states.get(command.entity_id))));
+  return options.authorize(writes.map((command) => reviewHAAction(command, states.get(command.entity_id), states)));
 }
 
 /**

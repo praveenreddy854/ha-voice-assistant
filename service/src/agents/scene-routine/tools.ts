@@ -7,9 +7,9 @@ import {
   type HAExecutionOptions,
 } from "../../ha";
 import { getActiveSessionId, trackToolResult } from "../../tracing/agentTraceStore";
-import type { HassState } from "../../types/ha";
+import type { HassServiceCommand, HassState } from "../../types/ha";
 import type { AgentToolExecutionOptions, ToolDefinition } from "../core/agentLoop";
-import { getSceneRoutineRun } from "./run";
+import { getSceneRoutineRun, type SceneRoutineRun } from "./run";
 
 interface ToolResult {
   success: boolean;
@@ -18,19 +18,19 @@ interface ToolResult {
 }
 
 const listSchema = z.object({});
+const actionsSchema = z
+  .array(z.string().trim().min(1))
+  .min(1)
+  .max(10)
+  .describe("One plain-English device command per action, e.g. 'lock the front door'.");
 const activateSchema = z.object({
   entityId: z
     .string()
     .regex(/^(?:scene|script)\./)
     .describe("Exact entityId returned by list_scenes_and_scripts."),
+  actions: actionsSchema.optional().describe("Any additional actions the user requests with this activation."),
 });
-const routineSchema = z.object({
-  actions: z
-    .array(z.string().trim().min(1))
-    .min(1)
-    .max(10)
-    .describe("One plain-English device command per action, e.g. 'lock the front door'."),
-});
+const routineSchema = z.object({ actions: actionsSchema });
 
 const kindOf = (state: HassState) => state.entity_id.split(".")[0];
 const nameOf = (state: HassState) => state.attributes.friendly_name || state.entity_id;
@@ -51,11 +51,12 @@ async function listScenesAndScripts(options: HAExecutionOptions): Promise<ToolRe
 }
 
 async function activate(
-  { entityId }: z.infer<typeof activateSchema>,
+  { entityId, actions }: z.infer<typeof activateSchema>,
   options: HAExecutionOptions
 ): Promise<ToolResult> {
   const run = getSceneRoutineRun();
-  const available = await fetchScenesAndScripts(options);
+  const states = await fetchAllStates(options);
+  const available = states.filter((state) => /^(?:scene|script)\./.test(state.entity_id));
   const target = available.find((state) => state.entity_id === entityId);
   if (!target) {
     return { success: false, message: `Home Assistant has no ${entityId}. Nothing was activated.` };
@@ -72,43 +73,36 @@ async function activate(
   if (twins.length > 0 && !specified) {
     return {
       success: false,
-      message: `Several entries are named "${name}": ${[target, ...twins].map((state) => state.entity_id).join(", ")}. Nothing was activated. Ask the user which one they mean.`,
+      message: `Several entries are named "${name}": ${[target, ...twins].map((state) => state.entity_id).join(", ")}. Nothing was activated. Which one should I activate?`,
     };
   }
-  if (run.attempted.has(entityId)) {
-    return { success: false, message: `"${name}" was already attempted in this request. Do not repeat it.` };
-  }
-  run.attempted.add(entityId);
+  const activation = { url_path: `${kind}/turn_on`, entity_id: entityId };
+  if (actions) return runRoutine({ actions }, options, activation);
 
-  const refusal = await run.authorize([
-    reviewHAAction({ url_path: `${kind}/turn_on`, entity_id: entityId }, target),
-  ]);
-  const result = refusal ? undefined : await callHAServiceDirect(kind, "turn_on", entityId, undefined, options);
-  const outcome = result?.success
+  const statesById = new Map(states.map((state) => [state.entity_id, state]));
+  const refusal = await run.authorize([reviewHAAction(activation, target, statesById)]);
+  if (refusal) return { success: false, message: refusal };
+
+  const result = await callHAServiceDirect(kind, "turn_on", entityId, undefined, options);
+  return result.success
     ? { success: true, message: `Home Assistant accepted the ${kind} "${name}"; resulting device states have not been verified.` }
-    : { success: false, message: refusal ?? `The request for the ${kind} "${name}" failed. ${result?.message}` };
-  run.outcomes.push(outcome);
-  return outcome;
+    : { success: false, message: `The request for the ${kind} "${name}" failed. ${result.message}` };
 }
 
 async function runRoutine(
   { actions }: z.infer<typeof routineSchema>,
-  options: HAExecutionOptions
+  options: HAExecutionOptions,
+  beforePlan?: HassServiceCommand
 ): Promise<ToolResult> {
   const run = getSceneRoutineRun();
-  if (run.attempted.has("routine")) {
-    return { success: false, message: "A routine was already attempted in this request. Do not repeat it." };
-  }
-  run.attempted.add("routine");
-  // Wording such as "turn off all lights" makes the whole plan need approval.
   const confirmAll = actions.some(needsActionConfirmation);
   const { success, message } = await executeHACommand(actions.join("; "), undefined, {
     ...options,
+    beforePlan,
     continueOnFailure: true,
     authorize: (reviews) =>
       run.authorize(confirmAll ? reviews.map((review) => ({ ...review, needsConfirmation: true })) : reviews),
   });
-  run.outcomes.push({ success, message });
   return { success, message };
 }
 
@@ -120,7 +114,7 @@ const TOOLS = {
   },
   activate_scene_or_script: {
     description:
-      "Activate one scene or script returned by list_scenes_and_scripts. The server asks the user when confirmation is required.",
+      "Activate one scene or script returned by list_scenes_and_scripts, with any requested additional actions. The server authorizes the complete plan before sending any request.",
     inputSchema: activateSchema,
     execute: (args: Record<string, unknown>, options: HAExecutionOptions) =>
       activate(activateSchema.parse(args), options),
@@ -142,17 +136,36 @@ export async function executeSceneRoutineTool(
   const sessionId = getActiveSessionId();
   const startedAt = Date.now();
   let result: ToolResult;
+  let effectRun: SceneRoutineRun | undefined;
   try {
     const tool = TOOLS[toolName as keyof typeof TOOLS];
     if (!tool) throw new Error(`Unknown scene or routine tool: ${toolName}`);
-    result = await tool.execute(args, {
+    const executionOptions = {
       abortSignal: options?.abortSignal,
       pauseGate: options?.context.pauseGate,
-    });
+    };
+    if (toolName === "list_scenes_and_scripts") {
+      result = await tool.execute(args, executionOptions);
+    } else {
+      const run = getSceneRoutineRun();
+      if (run.attempted) {
+        result = { success: false, message: "An action plan was already attempted in this request. Do not repeat it." };
+      } else {
+        run.attempted = true;
+        effectRun = run;
+        result = await tool.execute(args, executionOptions);
+      }
+    }
   } catch (error) {
     if (options?.abortSignal?.aborted) throw error;
-    result = { success: false, message: `${toolName} failed: ${error instanceof Error ? error.message : String(error)}` };
+    result = {
+      success: false,
+      message: effectRun
+        ? "Home Assistant could not prepare or complete the scene or routine."
+        : `${toolName} failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
+  effectRun?.outcomes.push(result);
   if (sessionId) {
     trackToolResult(sessionId, {
       toolName,

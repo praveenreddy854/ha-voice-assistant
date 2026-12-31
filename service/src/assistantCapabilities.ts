@@ -32,7 +32,7 @@ export async function executeSceneRoutineCapability(
   const run: SceneRoutineRun = {
     request: prompt,
     authorize: options.authorize,
-    attempted: new Set(),
+    attempted: false,
     outcomes: [],
   };
   const result = await withSceneRoutineRun(run, () =>

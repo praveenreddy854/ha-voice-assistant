@@ -85,10 +85,12 @@ async function obtainConfirmation(
   return false;
 }
 
-/** Ask in this voice turn before running protected actions the wording did not reveal. */
-function confirmWith(requestInput: TextAssistantRunOptions["requestInput"]): HAAuthorizer {
+function confirmWith(
+  requestInput: TextAssistantRunOptions["requestInput"],
+  requireConfirmation: boolean
+): HAAuthorizer {
   return async (actions) => {
-    const request = confirmationRequest(actions);
+    const request = confirmationRequest(actions, requireConfirmation);
     if (!request || (await obtainConfirmation(request.summary, requestInput))) return undefined;
     return "The action was cancelled because it was not confirmed. No device requests were sent for it.";
   };
@@ -127,20 +129,12 @@ function buildTools(options: TextAssistantRunOptions): ToolDefinition[] {
       },
       execute: async (args) => {
         const { command } = commandSchema.parse(args);
-        const confirmFirst = needsActionConfirmation(command);
-        if (
-          confirmFirst &&
-          !(await obtainConfirmation(command, options.requestInput))
-        ) {
-          return {
-            success: false,
-            cancelled: true,
-            message: "The action was cancelled because it was not confirmed.",
-          };
-        }
         return executeHomeAssistantCapability(command, {
           abortSignal: options.abortSignal,
-          authorize: confirmFirst ? undefined : confirmWith(options.requestInput),
+          authorize: confirmWith(
+            options.requestInput,
+            needsActionConfirmation(command) || needsActionConfirmation(options.command)
+          ),
         });
       },
     },
@@ -157,7 +151,10 @@ function buildTools(options: TextAssistantRunOptions): ToolDefinition[] {
         const { prompt } = promptSchema.parse(args);
         return executeSceneRoutineCapability(prompt, {
           abortSignal: options.abortSignal,
-          authorize: confirmWith(options.requestInput),
+          authorize: confirmWith(
+            options.requestInput,
+            needsActionConfirmation(prompt) || needsActionConfirmation(options.command)
+          ),
         });
       },
     },

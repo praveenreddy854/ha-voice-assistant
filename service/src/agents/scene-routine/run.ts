@@ -5,8 +5,8 @@ import type { HAAuthorizer } from "../../assistantPolicy";
 export interface SceneRoutineRun {
   request: string;
   authorize: HAAuthorizer;
-  /** Effects already tried, so a model retry cannot repeat device actions. */
-  attempted: Set<string>;
+  /** One effect plan per request, so model retries cannot duplicate actions. */
+  attempted: boolean;
   outcomes: Array<{ success: boolean; message: string }>;
 }
 

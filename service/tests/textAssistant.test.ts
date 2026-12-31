@@ -7,7 +7,11 @@ import type { TextAssistantRunOptions } from "../src/textAssistant";
 
 const requireModule = createRequire(__filename);
 
-function assistantFixture(command: string, toolName = "execute_home_assistant_command", actions: HAActionReview[] = []) {
+function assistantFixture(
+  command: string,
+  toolName = "execute_home_assistant_command",
+  actions: HAActionReview[] = [{ key: command, description: command, needsConfirmation: false }]
+) {
   const executed: string[] = [];
   let deleted = false;
   let config!: AgentLoopConfig;
@@ -134,3 +138,21 @@ for (const tool of ["execute_home_assistant_command", "run_scene_routine_agent"]
     assert.deepEqual(routine.executed, ["movie time"]);
   });
 }
+
+
+test("wording-based confirmation discloses every resolved action", async () => {
+  const command = "turn off all lights";
+  const fixture = assistantFixture(command, undefined, [
+    { key: "lights", description: 'turn off "Den Lights"', needsConfirmation: false },
+    { key: "script", description: 'run the script "Bedtime"', needsConfirmation: true },
+  ]);
+  const prompts: string[] = [];
+  const result = await fixture.runTextAssistant(options(command, async (prompt) => {
+    assert.deepEqual(fixture.executed, []);
+    prompts.push(prompt);
+    return "no";
+  }));
+  assert.deepEqual(prompts, ['Please confirm: should I turn off "Den Lights" and run the script "Bedtime"?']);
+  assert.equal(result.success, false);
+  assert.deepEqual(fixture.executed, []);
+});

@@ -53,7 +53,17 @@ const OPAQUE_SERVICES = new Set(["script", "scene", "shell_command", "rest_comma
 const WINDOW_COVERING = /\b(?:blinds?|curtains?|shades?|shutters?|awnings?|drapes?)\b/;
 const OPENER_NAME = /\b(?:garage|door|gate|door lock)(?: (?:opener|relay|release))?$/;
 
-function isProtectedHAAction(command: HassServiceCommand, state?: HassState): boolean {
+function isEntryOpener(entityId: string, state?: HassState): boolean {
+  const objectId = entityId.split(".")[1] ?? "";
+  return [objectId.replace(/_/g, " "), state?.attributes.friendly_name ?? ""]
+    .some((name) => OPENER_NAME.test(name.trim().toLowerCase()));
+}
+
+function isProtectedHAAction(
+  command: HassServiceCommand,
+  state?: HassState,
+  states?: ReadonlyMap<string, HassState>
+): boolean {
   const [serviceDomain, service] = command.url_path.split("/");
   const [domain, objectId = ""] = command.entity_id.split(".");
   const names = [objectId.replace(/_/g, " "), state?.attributes.friendly_name ?? ""]
@@ -68,7 +78,11 @@ function isProtectedHAAction(command: HassServiceCommand, state?: HassState): bo
       return !(
         Array.isArray(members) &&
         members.length > 0 &&
-        members.every((id) => ROUTINE_MEMBER.test(String(id)))
+        members.every((id) => {
+          if (typeof id !== "string" || !ROUTINE_MEMBER.test(id)) return false;
+          const member = states?.get(id);
+          return member !== undefined && (!id.startsWith("switch.") || !isEntryOpener(id, member));
+        })
       );
     }
     case "script":
@@ -88,7 +102,7 @@ function isProtectedHAAction(command: HassServiceCommand, state?: HassState): bo
     case "button":
     case "input_button":
     case "input_boolean":
-      return names.some((name) => OPENER_NAME.test(name));
+      return isEntryOpener(command.entity_id, state);
     default:
       return false;
   }
@@ -98,7 +112,11 @@ function isProtectedHAAction(command: HassServiceCommand, state?: HassState): bo
  * Review a resolved Home Assistant call. Unlike needsActionConfirmation, this
  * sees what will run, so harmless wording such as "good night" cannot hide it.
  */
-export function reviewHAAction(command: HassServiceCommand, state?: HassState): HAActionReview {
+export function reviewHAAction(
+  command: HassServiceCommand,
+  state?: HassState,
+  states?: ReadonlyMap<string, HassState>
+): HAActionReview {
   const name = state?.attributes.friendly_name || command.entity_id;
   const domain = command.entity_id.split(".")[0];
   const verb = domain === "script" ? "run the script"
@@ -107,19 +125,19 @@ export function reviewHAAction(command: HassServiceCommand, state?: HassState): 
   return {
     key: `${command.url_path} ${command.entity_id} ${JSON.stringify(command.service_data ?? {})}`,
     description: `${verb} "${name}"`,
-    needsConfirmation: isProtectedHAAction(command, state),
+    needsConfirmation: isProtectedHAAction(command, state, states),
   };
 }
 
 export function confirmationRequest(
-  actions: HAActionReview[]
+  actions: HAActionReview[],
+  requireConfirmation = false
 ): { key: string; summary: string } | undefined {
-  const pending = actions.filter((action) => action.needsConfirmation);
-  if (pending.length === 0) return undefined;
-  const shown = pending.slice(0, 5).map((action) => action.description);
-  if (pending.length > shown.length) shown.push(`${pending.length - shown.length} more actions`);
+  if (actions.length === 0 || (!requireConfirmation && !actions.some((action) => action.needsConfirmation))) {
+    return undefined;
+  }
   return {
-    key: pending.map((action) => action.key).sort().join("\n"),
-    summary: shown.join(" and "),
+    key: JSON.stringify(actions.map((action) => action.key)),
+    summary: actions.map((action) => action.description).join(" and "),
   };
 }

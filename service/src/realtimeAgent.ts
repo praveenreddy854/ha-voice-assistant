@@ -144,7 +144,7 @@ export const REALTIME_TOOLS = [
     type: "function",
     name: "execute_home_assistant_command",
     description:
-      "Start a server-owned Home Assistant command or state-query run. It executes asynchronously so long-running or multi-step actions can be paused, resumed, stopped, or changed. Routine commands do not need confirmation. Set confirmed=true only after the user confirms protected opening or bulk destructive actions.",
+      "Start a server-owned Home Assistant command or state-query run. It executes asynchronously so long-running or multi-step actions can be paused, resumed, stopped, or changed. The server asks before executing protected or bulk destructive actions. After the user agrees, call again with the same command and confirmed=true.",
     parameters: {
       type: "object",
       properties: {
@@ -326,7 +326,7 @@ Confirmation policy:
 - Routine smart-home actions execute without confirmation.
 - Protected opening actions require confirmation: opening or unlocking the front door, back door, or garage door.
 - Bulk destructive actions require confirmation.
-- Scenes, scripts, and routines can hide protected actions. The run itself asks when it needs confirmation. If the user agrees, repeat the same request to the same tool with confirmed=true; if they decline, do nothing. Never set confirmed=true on a first request.
+- Home Assistant commands, scenes, scripts, and routines can hide protected actions. The run asks when it needs confirmation. If the user answers yes, repeat the same request to the same tool with confirmed=true; if they decline, do nothing. Never set confirmed=true on a first request.
 - If a tool returns confirmation_required, call await_user_followup, then ask the user to confirm.
 
 Specialist behavior:

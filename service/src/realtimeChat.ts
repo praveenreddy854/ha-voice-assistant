@@ -38,7 +38,7 @@ import {
   validateMemoryWrite,
 } from "./memory";
 import { executeHomeAssistantCapability, executeSceneRoutineCapability, executeScheduledTaskCapability } from "./assistantCapabilities";
-import { confirmationRequest, type HAAuthorizer } from "./assistantPolicy";
+import { classifyConfirmationAnswer, confirmationRequest, type HAAuthorizer } from "./assistantPolicy";
 import { executeWebSearch } from "./webSearch";
 import { buildRealtimeInstructions, buildRealtimeTurnInstructions, needsActionConfirmation, REALTIME_TOOLS, type RecentJobOutcome } from "./realtimeAgent";
 
@@ -56,11 +56,13 @@ let pendingFollowUp = false;
 interface VoiceDelivery {
   session: WebSocket;
   conversationId: string;
+  confirmationAnswer: ReturnType<typeof classifyConfirmationAnswer>;
+  requiresActionConfirmation: boolean;
   // The job this request refers to, and every job it may affect.
   run: ActiveRunSnapshot | null;
   runIds: Partial<Record<ActiveRunDomain, string>>;
   client(payload: JsonRecord): void;
-  speak(content: string): void;
+  speak(content: string, followup?: boolean): void;
 }
 const voiceDelivery = new AsyncLocalStorage<VoiceDelivery>();
 
@@ -158,6 +160,9 @@ function completionSpeechInstructions(options: {
   isAnswer?: boolean;
 }): string {
   const detail = JSON.stringify(options.message || "Done");
+  if (options.message.startsWith("This needs confirmation,")) {
+    return `Speak this confirmation exactly as written: ${detail}`;
+  }
   if (messageNeedsUserAction(options.message)) {
     return `Explain clearly what happened and exactly what the user needs to do next, using this result: ${detail}. If you ask the user a question, call await_user_followup before speaking. Do not shorten this to a generic completion.`;
   }
@@ -305,29 +310,33 @@ function trackVoiceJob(domain: ActiveRunDomain, prompt: string) {
       // A voice replacement in the same domain has already announced itself.
       if (voiceJobs.get(domain) === job) notify({ type: "async_job_dropped", domain, jobId: job.jobId });
     },
-    speak: (content: string) => {
-      if (job.delivery) job.delivery.speak(content);
+    speak: (content: string, followup = false) => {
+      if (job.delivery) job.delivery.speak(content, followup);
       else requestAssistantSpeech(content);
     },
   };
 }
 
-// The protected actions a job last asked about. The model's confirmed flag only
-// counts in a later turn of the same conversation, once, for exactly these actions.
+// A later turn can approve the exact resolved plan once, after an explicit yes.
 const CONFIRMATION_TTL_MS = 2 * 60_000;
-let pendingConfirmation: { key: string; expiresAt: number; turn?: VoiceDelivery } | undefined;
-function voiceAuthorizer(confirmed: boolean): HAAuthorizer {
+let pendingConfirmation: { key: string; expiresAt: number; turn: VoiceDelivery } | undefined;
+function voiceAuthorizer(confirmed: boolean, prompt: string): HAAuthorizer {
   const turn = voiceDelivery.getStore();
-  let approved: string | undefined;
-  const asked = pendingConfirmation?.turn;
-  if (confirmed && pendingConfirmation && asked !== turn && asked?.conversationId === turn?.conversationId) {
-    if (Date.now() < pendingConfirmation.expiresAt) approved = pendingConfirmation.key;
-    pendingConfirmation = undefined;
-  }
   return async (actions) => {
-    const request = confirmationRequest(actions);
-    if (!request || request.key === approved) return undefined;
-    pendingConfirmation = { key: request.key, expiresAt: Date.now() + CONFIRMATION_TTL_MS, turn };
+    const request = confirmationRequest(
+      actions,
+      needsActionConfirmation(prompt) || turn?.requiresActionConfirmation
+    );
+    if (!request) return undefined;
+    const asked = pendingConfirmation;
+    if (
+      confirmed && turn?.confirmationAnswer === "confirmed" && asked &&
+      asked.turn !== turn && asked.turn.conversationId === turn.conversationId
+    ) {
+      pendingConfirmation = undefined;
+      if (Date.now() < asked.expiresAt && request.key === asked.key) return undefined;
+    }
+    if (turn) pendingConfirmation = { key: request.key, expiresAt: Date.now() + CONFIRMATION_TTL_MS, turn };
     return `This needs confirmation, so no device requests were sent for it. Please confirm: should I ${request.summary}?`;
   };
 }
@@ -399,7 +408,7 @@ function startRealtimeScheduledTaskJob(prompt: string) {
 
 function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean) {
   const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("scene_routine", prompt);
-  const authorize = voiceAuthorizer(confirmed);
+  const authorize = voiceAuthorizer(confirmed, prompt);
   const started = startActiveRun({
     domain: "scene_routine",
     prompt,
@@ -425,7 +434,8 @@ function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean) {
       });
       // "Done" would claim device states that Home Assistant has not confirmed.
       speak(
-        completionSpeechInstructions({ prompt: run.prompt, message, isAnswer: true })
+        completionSpeechInstructions({ prompt: run.prompt, message, isAnswer: true }),
+        asksUser(message)
       );
     },
     onError: (message, run) => {
@@ -447,8 +457,7 @@ function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean) {
 
 function startRealtimeHomeAssistantJob(command: string, confirmed: boolean) {
   const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("home_assistant", command);
-  // Wording that already required confirmation was approved before this point.
-  const authorize = confirmed && needsActionConfirmation(command) ? undefined : voiceAuthorizer(confirmed);
+  const authorize = voiceAuthorizer(confirmed, command);
   const started = startActiveRun({
     domain: "home_assistant",
     prompt: command,
@@ -480,7 +489,8 @@ function startRealtimeHomeAssistantJob(command: string, confirmed: boolean) {
           prompt: run.prompt,
           message: result.message,
           isAnswer: result.isAnswer,
-        })
+        }),
+        asksUser(result.message)
       );
     },
     onError: (message, run) => {
@@ -771,9 +781,6 @@ async function executeRealtimeTool(
       if (!command.trim()) {
         return "Missing command.";
       }
-      if (needsActionConfirmation(command) && !confirmed) {
-        return "confirmation_required: Ask the user to confirm this protected or bulk destructive action before executing it.";
-      }
       const started = startRealtimeHomeAssistantJob(command, confirmed);
       return JSON.stringify({
         success: true,
@@ -899,9 +906,11 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       send({ type: "session.close" });
     }, 5000);
   };
-  const scopes = new Map<string | null, { pending: boolean; speech: string[] }>();
-  const append = (content: string, id: string | null, quiet = false) => {
+  type QueuedSpeech = { content: string; followup: boolean };
+  const scopes = new Map<string | null, { pending: boolean; speech: QueuedSpeech[] }>();
+  const append = (content: string, id: string | null, quiet = false, followup = false) => {
     if (!current() || closing || !isClientActive()) return;
+    if (followup) pendingFollowUp = true;
     appendLiveContext(quiet ? "session.thinking.append" : "session.commentary.append", content, id, ws);
     // Give a muted session its full idle time to start speaking this.
     if (!quiet) closeIfIdle();
@@ -915,27 +924,33 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       const scope = scopes.get(id);
       if (scope) {
         scope.pending = false;
-        for (const content of scope.speech.splice(0)) append(content, id);
+        for (const { content, followup } of scope.speech.splice(0)) append(content, id, false, followup);
       }
     },
     run: (request) => {
-      const scope = { pending: true, speech: [] as string[] };
+      const scope = { pending: true, speech: [] as QueuedSpeech[] };
       scopes.set(request.delegationId, scope);
       const target = followUpTarget();
       const runIds: VoiceDelivery["runIds"] = {};
       for (const domain of ["tv", "scheduled_task", "scene_routine", "home_assistant"] as const) runIds[domain] = getActiveRun(domain)?.id;
       if (target.gone && target.run) runIds[target.run.domain] = target.run.id;
+      const confirmationAnswer = classifyConfirmationAnswer(request.command);
+      if (confirmationAnswer !== "confirmed" && pendingConfirmation?.turn.conversationId === conversationId) {
+        pendingConfirmation = undefined;
+      }
       const delivery: VoiceDelivery = {
         session: ws,
         conversationId,
+        confirmationAnswer,
+        requiresActionConfirmation: needsActionConfirmation(request.command),
         run: target.run,
         runIds,
         client: (payload) => {
           if (current() && !closing && activeClientWs?.readyState === WebSocket.OPEN) activeClientWs.send(JSON.stringify(payload));
         },
-        speak: (content) => {
-          if (scope.pending) scope.speech.push(content);
-          else append(content, request.delegationId);
+        speak: (content, followup = false) => {
+          if (scope.pending) scope.speech.push({ content, followup });
+          else append(content, request.delegationId, false, followup);
         },
       };
       const recentJobs = recentJobOutcomes(conversationId);
