@@ -34,7 +34,8 @@ import {
 } from "./types";
 import { getAgent } from "./registry";
 import { delay, resolveMaxSteps } from "../common/utils";
-import { getLatestScreenshot } from "../common/screenshotStore";
+import { getLatestScreenshot, waitForScreenshot } from "../common/screenshotStore";
+import { RTSP_FRAME_DELAY_MS } from "../../config";
 import { isRtspMode, startRtspCapture, stopRtspCapture } from "../common/rtspCapture";
 import type { ModelMessage } from "ai";
 import {
@@ -495,32 +496,31 @@ async function handleToolCalls(
     // In RTSP mode, ensure capture is running and wait for the first frame
     if (isRtspMode()) {
       await startRtspCapture(session.id);
-      // Wait up to 8 seconds for the first frame to appear. RTSP TCP
-      // handshake + codec init + first I-frame commonly takes 3-7s cold;
-      // tvJobManager pre-warms but the agent may still beat ffmpeg here.
-      for (let i = 0; i < 16; i++) {
-        await pauseGate?.waitIfPaused();
-        abortSignal?.throwIfAborted();
-        const screenshot = await getLatestScreenshot(session.id);
-        if (screenshot) {
-          console.log(
-            `[Orchestrator] Auto-fulfilling get_latest_screenshot from RTSP: ${screenshot.filePath}`
-          );
-          return handleExternalInput(
-            session,
-            def,
-            {
-              type: "screenshot",
-              data: {
-                base64: screenshot.base64,
-                contentType: screenshot.contentType,
-              },
+      // Skip frames that predate the last action's appearance on camera.
+      const changedAt = session.toolState.get("screen.changedAt") as number | undefined;
+      const screenshot = await waitForScreenshot(
+        session.id,
+        changedAt ? changedAt + RTSP_FRAME_DELAY_MS : 0,
+        abortSignal,
+        pauseGate ? () => pauseGate.waitIfPaused() : undefined
+      );
+      if (screenshot) {
+        console.log(
+          `[Orchestrator] Auto-fulfilling get_latest_screenshot from RTSP: ${screenshot.filePath}`
+        );
+        return handleExternalInput(
+          session,
+          def,
+          {
+            type: "screenshot",
+            data: {
+              base64: screenshot.base64,
+              contentType: screenshot.contentType,
             },
-            abortSignal,
-            pauseGate
-          );
-        }
-        await delay(500, abortSignal);
+          },
+          abortSignal,
+          pauseGate
+        );
       }
       console.warn(
         `[Orchestrator] RTSP capture failed to produce a frame for session ${session.id}`

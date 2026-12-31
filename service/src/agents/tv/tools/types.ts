@@ -4,7 +4,18 @@ export interface TargetResolutionState {
   unresolvedDeviceNames: Set<string>;
 }
 
+export const screenRegionSchema = z.object({
+  left: z.number().min(0).max(0.95),
+  top: z.number().min(0).max(0.95),
+  width: z.number().min(0.05).max(1),
+  height: z.number().min(0.05).max(1),
+}).optional().describe(
+  "Enlarge only this part of the camera frame, as fractions (0-1) of the FULL frame. Set it to the TV screen's bounds, plus a small margin, when the TV is small or hard to read. Omit for the full frame."
+);
+
 export interface ToolExecutionContext {
+  /** When the last tool that can change the camera image finished. */
+  screenChangedAt?: number;
   targetResolution?: TargetResolutionState;
   homeAssistantUrl: string;
   homeAssistantToken: string;

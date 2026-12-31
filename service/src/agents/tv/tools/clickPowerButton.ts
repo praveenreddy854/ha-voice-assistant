@@ -5,6 +5,7 @@ import { delay } from "../../common/utils";
 import { TV_DEFAULT_WAIT_MS } from "../../../config";
 import { getDeviceIntegration } from "./webSearch";
 import { getDeviceEntityState } from "./deviceStateGuard";
+import { wakeDevice } from "./wakeDevice";
 
 export const inputSchema = z.object({
   remote_entity_id: z.string().describe(
@@ -41,7 +42,9 @@ async function execute(
   const command = parsed.desired_state === "on" ? "turn_on" : "turn_off";
   await context.waitIfPaused?.();
   context.abortSignal?.throwIfAborted();
-  const result = integration === "samsungtv"
+  const result = parsed.desired_state === "on"
+    ? await wakeDevice(parsed.remote_entity_id, remoteState.state, context)
+    : integration === "samsungtv"
     ? await callHAServiceDirect(
         "remote",
         command,
@@ -53,7 +56,7 @@ async function execute(
         "remote",
         "send_command",
         parsed.remote_entity_id,
-        { command: parsed.desired_state === "on" ? "wakeup" : "suspend" },
+        { command: "suspend" },
         context
       );
 

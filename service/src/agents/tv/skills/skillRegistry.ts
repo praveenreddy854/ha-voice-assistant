@@ -21,36 +21,8 @@ export interface SkillSummary {
   description: string;
 }
 
-/** Known app name mappings: HA attribute value → skill file name (without .md) */
-const APP_NAME_MAP: Record<string, string> = {
-  youtube: "youtube",
-  "com.google.ios.youtube": "youtube",
-  "com.google.android.youtube.tv": "youtube",
-  netflix: "netflix",
-  "com.netflix.netflix": "netflix",
-  spotify: "spotify",
-  "com.spotify.client": "spotify",
-};
-
-function normalizeAppName(raw: string): string | undefined {
-  const lower = raw.toLowerCase().trim();
-  return APP_NAME_MAP[lower] ?? (lower || undefined);
-}
-
 function deviceFolderFromEntity(entityId: string): string {
   return entityId.split(".").pop()!;
-}
-
-function detectActiveApp(
-  attributes: Record<string, unknown>
-): string | undefined {
-  const raw =
-    (attributes.app_name as string) ??
-    (attributes.app_id as string) ??
-    (attributes.source as string) ??
-    "";
-  if (!raw) return undefined;
-  return normalizeAppName(String(raw));
 }
 
 function readFile(filePath: string): string | null {
@@ -111,17 +83,7 @@ export function getAvailableSkills(deviceStates: HassState[]): SkillSummary[] {
     skills.push({ key: "playback-verification", ...meta });
   }
 
-  // Group entities by device folder
-  const deviceGroups = new Map<string, HassState[]>();
-  for (const state of deviceStates) {
-    const folder = deviceFolderFromEntity(state.entity_id);
-    if (!deviceGroups.has(folder)) {
-      deviceGroups.set(folder, []);
-    }
-    deviceGroups.get(folder)!.push(state);
-  }
-
-  for (const [folder, states] of deviceGroups) {
+  for (const folder of new Set(deviceStates.map((state) => deviceFolderFromEntity(state.entity_id)))) {
     const deviceDir = path.join(SKILLS_DIR, folder);
     if (!fs.existsSync(deviceDir)) continue;
 
@@ -139,18 +101,11 @@ export function getAvailableSkills(deviceStates: HassState[]): SkillSummary[] {
       skills.push({ key: `${folder}/typing`, ...meta });
     }
 
-    // App-specific skills
-    const loadedApps = new Set<string>();
-    for (const state of states) {
-      const app = detectActiveApp(state.attributes ?? {});
-      if (app && !loadedApps.has(app)) {
-        loadedApps.add(app);
-        const appSkill = readFile(path.join(deviceDir, `${app}.md`));
-        if (appSkill) {
-          const meta = parseSkillMeta(appSkill);
-          skills.push({ key: `${folder}/${app}`, ...meta });
-        }
-      }
+    // App-specific skills. A sleeping TV reports no app, so list them all.
+    for (const file of fs.readdirSync(deviceDir).sort()) {
+      if (!file.endsWith(".md") || file === "general.md" || file === "typing.md") continue;
+      const appSkill = readFile(path.join(deviceDir, file));
+      if (appSkill) skills.push({ key: `${folder}/${file.slice(0, -3)}`, ...parseSkillMeta(appSkill) });
     }
   }
 

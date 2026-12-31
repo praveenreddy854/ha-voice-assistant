@@ -42,7 +42,7 @@ export async function startRtspCapture(
       '-rtsp_transport', 'tcp',
       '-timeout', '15000000',
       '-i', url,
-      '-vf', 'fps=1', '-q:v', '5', '-strftime', '1',
+      '-vf', 'fps=1', '-q:v', '5', '-strftime', '1', '-atomic_writing', '1',
       path.join(dir, '%Y-%m-%dT%H-%M-%S.jpg'),
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
     capture.proc = proc;

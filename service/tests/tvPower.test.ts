@@ -54,9 +54,12 @@ for (const remote of ["remote.appletv", "remote.samsung_tv"]) {
         const result = await finishWithClock(t, () => power.execute({
           remote_entity_id: remote, desired_state: desired, reason: `Turn ${desired} the TV`,
         }, context));
-        assert.equal(post.mock.callCount(), 1);
-        const [url, body] = post.mock.calls[0].arguments as unknown as [string, Record<string, unknown>];
         const apple = remote === "remote.appletv";
+        // An "off" Apple TV remote is disconnected and drops commands until turn_on.
+        const connects = apple && desired === "on" && beforeState === "off";
+        assert.equal(post.mock.callCount(), connects ? 2 : 1);
+        if (connects) assert.ok(String((post.mock.calls[0].arguments as unknown[])[0]).endsWith("/remote/turn_on"));
+        const [url, body] = post.mock.calls.at(-1)!.arguments as unknown as [string, Record<string, unknown>];
         assert.ok(url.endsWith(`/api/services/remote/${apple ? "send_command" : `turn_${desired}`}`));
         assert.deepEqual(body, apple
           ? { entity_id: remote, command: desired === "on" ? "wakeup" : "suspend" }
@@ -124,5 +127,16 @@ test("power requests pass cancellation through to the HA service", async (t) => 
   await assert.rejects(power.execute({ remote_entity_id: "remote.appletv", desired_state: "on", reason: "Wake" }, {
     ...context, abortSignal: controller.signal,
   }), /User cancelled/);
+  assert.equal(post.mock.callCount(), 1);
+});
+
+test("an Apple TV that never connects reports failure without sending a dropped wakeup", async (t) => {
+  mockStates(t, ["off"]);
+  const post = t.mock.method(axios, "post", async () => ({ status: 200, data: [] }));
+  const result = await finishWithClock(t, () => power.execute({
+    remote_entity_id: "remote.appletv", desired_state: "on", reason: "Wake",
+  }, context));
+  assert.equal(result.toolSuccess, false);
+  assert.match(result.observation, /could not connect/);
   assert.equal(post.mock.callCount(), 1);
 });

@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { TvToolDefinition, ToolExecutionContext, ToolExecutionResult } from "./types";
-import { getLatestScreenshot } from "../../common/screenshotStore";
+import { screenRegionSchema, TvToolDefinition, ToolExecutionContext, ToolExecutionResult } from "./types";
+import { cropScreenshot, getLatestScreenshot, waitForScreenshot } from "../../common/screenshotStore";
 import { isRtspMode, startRtspCapture } from "../../common/rtspCapture";
 import { generateVisionText } from "../../../ai";
-import { AI_MODEL_MINI, AI_MODEL_MINI_REASONING_EFFORT, AI_MODEL_MINI_RESOURCE_NAME } from "../../../config";
+import { RTSP_FRAME_DELAY_MS, AI_MODEL_MINI, AI_MODEL_MINI_REASONING_EFFORT, AI_MODEL_MINI_RESOURCE_NAME } from "../../../config";
 
 export const inputSchema = z.object({
+  region: screenRegionSchema,
   expected_state: z.string().describe(
     "What you expect to see on screen right now (e.g., 'YouTube search keyboard with cursor on letter a', 'YouTube home feed with first item selected')."
   ),
@@ -40,7 +41,14 @@ async function execute(
     await startRtspCapture(context.sessionId);
   }
 
-  const screenshot = await getLatestScreenshot(context.sessionId);
+  const screenshot = isRtspMode()
+    ? await waitForScreenshot(
+        context.sessionId,
+        context.screenChangedAt ? context.screenChangedAt + RTSP_FRAME_DELAY_MS : 0,
+        context.abortSignal,
+        context.waitIfPaused
+      )
+    : await getLatestScreenshot(context.sessionId);
   if (!screenshot) {
     return {
       observation: "No screenshot available yet. The camera may not have captured a frame. Wait and retry.",
@@ -65,7 +73,9 @@ async function execute(
     reasoningEffort: AI_MODEL_MINI_REASONING_EFFORT,
     resourceName: AI_MODEL_MINI_RESOURCE_NAME,
     prompt,
-    imageBase64: screenshot.base64,
+    imageBase64: parsed.region
+      ? await cropScreenshot(screenshot.base64, parsed.region)
+      : screenshot.base64,
     imageContentType: screenshot.contentType,
     maxTokens: 200,
     temperature: 0,

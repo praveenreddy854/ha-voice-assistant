@@ -1,12 +1,10 @@
 import { TV_DEFAULT_WAIT_MS } from "../../../config";
-import {
-  callHAServiceDirect,
-  getKnownDeviceStates,
-} from "../../../ha";
+import { getKnownDeviceStates } from "../../../ha";
 import { HassState } from "../../../types/ha";
 import { delay } from "../../common/utils";
 import { getDeviceIntegration } from "./webSearch";
 import { ToolExecutionContext } from "./types";
+import { wakeDevice } from "./wakeDevice";
 
 export interface DeviceStateGuardResult {
   remoteEntityId?: string;
@@ -108,12 +106,7 @@ export async function ensureDeviceOnBeforeCommand(
   }
 
   const integration = getDeviceIntegration(remoteEntityId);
-  const powerResult =
-    integration === "samsungtv"
-      ? await callHAServiceDirect("remote", "turn_on", remoteEntityId)
-      : await callHAServiceDirect("remote", "send_command", remoteEntityId, {
-          command: "wakeup",
-        });
+  const powerResult = await wakeDevice(remoteEntityId, stateBefore, context);
 
   if (!powerResult.success) {
     throw new Error(
@@ -144,7 +137,7 @@ export async function ensureDeviceOnBeforeCommand(
     ready: stateAfter.toLowerCase() === "on",
     observation:
       `Checked ${remoteEntityId}: it was off, so ` +
-      `${integration === "samsungtv" ? "remote.turn_on" : "remote.send_command(wakeup)"} ` +
+      `${integration === "samsungtv" ? "remote.turn_on" : "remote.turn_on and remote.send_command(wakeup)"} ` +
       `was called before the requested command. Current state: "${stateAfter}".` +
       `${stateAfter.toLowerCase() !== "on" ? " The remote did not become ready, so the requested command was not sent." : ""}`,
   };

@@ -130,6 +130,7 @@ The TV Agent is the primary orchestrator for smart TV automation tasks.
 | `find_search` | Locate and activate search using vision AI |
 | `deterministic_typing` | Type text on on-screen keyboard |
 | `delete_typed_text` | Delete typed characters on keyboard |
+| `adjust_camera` | Position the screenshot camera through Home Assistant |
 | `get_latest_screenshot` | Capture current screen state |
 | `get_device_state` | Query device status |
 | `launch_app` | Open specific applications |
@@ -141,7 +142,7 @@ The TV Agent is the primary orchestrator for smart TV automation tasks.
 #### Configuration
 
 ```typescript
-TV_AGENT_MAX_ITERATIONS_CAP = 8  // Max steps per task
+TV_AGENT_MAX_ITERATIONS_CAP = 40  // Max steps per task
 MIN_RUN_CREATION_INTERVAL_MS = 3000  // Rate limiting
 ```
 
@@ -357,7 +358,8 @@ Non-secret values live in `settings.json` under `env`; secrets, account names an
 | `HOME_ASSISTANT_TOKEN` | HA long-lived token | - |
 | `TV_REMOTE_ENTITY_ID` | Default TV remote entity | - |
 | `TV_DEFAULT_WAIT_MS` | Wait time after actions | `1500` |
-| `TV_AGENT_MAX_ITERATIONS` | Max TV agent steps | `8` |
+| `TV_AGENT_MAX_ITERATIONS` | Max TV agent steps | `40` |
+| `RTSP_FRAME_DELAY_MS` | Time for a TV change to reach a saved camera frame | `5000` (settings.json) |
 | `TV_AGENT_DEVICES` | Comma-separated device list | - |
 | `AZURE_COSMOS_MEMORY_CONTAINER` | Cosmos container for Persistent agent memory | `AgentMemory` |
 | `MEMORY_RETRIEVAL_TIMEOUT_MS` | Max time to wait for pre-run memory context | `900` |

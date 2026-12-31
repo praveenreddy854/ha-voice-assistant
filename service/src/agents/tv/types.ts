@@ -102,7 +102,13 @@ export interface LoadSkillArgs {
   reason: string;
 }
 
+export interface AdjustCameraArgs {
+  request: string;
+  reason: string;
+}
+
 export type TvToolName =
+  | "adjust_camera"
   | "click_power_button"
   | "media_control"
   | "click_select_button"
@@ -120,6 +126,7 @@ export type TvToolName =
   | "wait";
 
 export type TvToolArguments =
+  | AdjustCameraArgs
   | ClickPowerButtonArgs
   | MediaControlArgs
   | ClickSelectButtonArgs

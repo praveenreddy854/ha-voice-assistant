@@ -8,6 +8,8 @@
 
 import { promises as fs } from "fs";
 import * as path from "path";
+import sharp from "sharp";
+import { delay } from "./utils";
 
 function getTimestamp(): string {
   return new Date().toISOString().replace(/[:.]/g, "-");
@@ -19,6 +21,21 @@ async function ensureDir(dirPath: string): Promise<void> {
 
 function getSessionDir(sessionId: string): string {
   return path.join(process.cwd(), "out", sessionId);
+}
+
+export interface StoredScreenshot {
+  base64: string;
+  contentType: string;
+  filePath: string;
+  capturedAt: number;
+}
+
+/** Part of the frame to enlarge, as fractions of its width and height. */
+export interface ScreenshotRegion {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
 /**
@@ -46,7 +63,7 @@ export async function saveScreenshot(
  */
 export async function getLatestScreenshot(
   sessionId: string,
-): Promise<{ base64: string; contentType: string; filePath: string } | undefined> {
+): Promise<StoredScreenshot | undefined> {
   const dir = getSessionDir(sessionId);
 
   let files: string[];
@@ -66,8 +83,9 @@ export async function getLatestScreenshot(
   const filePath = path.join(dir, jpgFiles[0]);
 
   try {
-    const buffer = await fs.readFile(filePath);
+    const [buffer, stats] = await Promise.all([fs.readFile(filePath), fs.stat(filePath)]);
     return {
+      capturedAt: stats.mtimeMs,
       base64: buffer.toString("base64"),
       contentType: "image/jpeg",
       filePath,
@@ -75,4 +93,42 @@ export async function getLatestScreenshot(
   } catch {
     return undefined;
   }
+}
+
+/** Wait for a frame saved at or after notBefore, so an old screen is never returned. */
+export async function waitForScreenshot(
+  sessionId: string,
+  notBefore: number,
+  abortSignal?: AbortSignal,
+  waitIfPaused?: () => Promise<void>,
+): Promise<StoredScreenshot | undefined> {
+  // A cold RTSP connection commonly needs 3-7s for its first frame.
+  const deadline = Math.max(Date.now(), notBefore) + 8000;
+  do {
+    await waitIfPaused?.();
+    abortSignal?.throwIfAborted();
+    const screenshot = await getLatestScreenshot(sessionId);
+    if (screenshot && screenshot.capturedAt >= notBefore) return screenshot;
+    await delay(500, abortSignal);
+  } while (Date.now() < deadline);
+  return undefined;
+}
+
+/** Crop at native resolution and enlarge, so a distant TV stays readable to the model. */
+export async function cropScreenshot(base64: string, region: ScreenshotRegion): Promise<string> {
+  const image = sharp(Buffer.from(base64, "base64"));
+  const { width = 0, height = 0 } = await image.metadata();
+  const left = Math.min(width - 1, Math.floor(region.left * width));
+  const top = Math.min(height - 1, Math.floor(region.top * height));
+  const cropped = await image
+    .extract({
+      left,
+      top,
+      width: Math.max(1, Math.min(width - left, Math.round(region.width * width))),
+      height: Math.max(1, Math.min(height - top, Math.round(region.height * height))),
+    })
+    .resize({ width: 1280 })
+    .jpeg({ quality: 90 })
+    .toBuffer();
+  return cropped.toString("base64");
 }

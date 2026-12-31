@@ -137,6 +137,8 @@ export const TV_DEFAULT_WAIT_MS = Number.parseInt(
   process.env.TV_DEFAULT_WAIT_MS || "1500",
   10
 );
+/** Time for a change on the TV to reach a saved RTSP frame (stream delay plus sampling). */
+export const RTSP_FRAME_DELAY_MS = Math.max(0, Number(process.env.RTSP_FRAME_DELAY_MS) || 0);
 // Override HA's 400ms per-key default. Set a small positive value only if a
 // particular device drops rapid key presses.
 const remoteKeyDelay = Number(process.env.TV_REMOTE_KEY_DELAY_MS ?? "0");
