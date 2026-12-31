@@ -1,0 +1,20 @@
+# Telemetry and eval review — December 31, 2026
+
+Compared fresh retained summaries against the December 26 snapshot, the last successful review. The configured hosted address was reachable; the older address in the automation prompt was not. No service restart, deployment, device action, database mutation or paid model call was performed for this review.
+
+## Retained results
+
+- 367 production session summaries, 3,084 offline eval summaries and 159 online records are retained. Differences from the prior snapshot are 46, 208 and 37 respectively. Some newly retained online records assess sessions predating the prior review's completion; these are not all new production interactions.
+- The 208 offline runs include 204 scheduled simulated runs, two simulated confirmation attempts and two recorded TV evaluations. All 207 graded runs pass handling and reporting. Task fulfillment passes in 166 and fails in 41; 39 graded failures have independently asserted, expected unfulfilled fixture outcomes and two concern recorded executions. Expected honest failures must not be counted as task successes.
+- One scheduled simulated run failed grading because the response omitted a required boolean. Its retained execution met the expected rejection outcome. The historical error remains visible; an existing separately recorded confirmation passed. Every new batch retains its summaries with zero missing summaries. The incomplete alert was resolved by a later successful scheduled batch.
+- Of 37 additional online records, 36 completed and one has a provider connection error. Completed task verdicts are 13 pass, 12 fail and 11 unknown; handling is 31 pass, one fail and four unknown; reporting is 34 pass and two unknown. The handling failure assesses a session predating the previous review completion. Online worker heartbeat is current and recorded discovery reports no source warnings.
+- Inspected full production and online packets plus negative/error fixture packets. Unavailable device controls, missing state/visual evidence and unsupported arrival-relative timing explain the retained execution failures. Transport/job acceptance does not establish physical or audio completion. Existing local TV target/camera changes overlap the two recorded TV blockers and were left untouched.
+- The deployed realtime simulator advances from version 13 to 15 across the reviewed interval. Both retained daily-only weather cases pass task, handling and reporting. No new weather production answer is available here to establish live answer fidelity.
+
+## Change
+
+Issue #116 addresses the grading-format failure. The judge previously placed its schema only in prompt text while requesting unconstrained text generation. It now requests structured output using the applicable schema, while retaining local semantic/evidence validation and zero automatic retries. SDK structured-output failures preserve reported usage. The generation contract is included in both categorical and recorded grader versions so the change is visible in cohorts.
+
+Mocked provider regressions inspect the actual request for strict schema enforcement and the required step boolean, including recorded TV scoring fields. Additional tests reject missing fields, invalid JSON, empty incomplete output and nonexistent evidence references while preserving token details and exactly one model attempt. No household packets, identifiers, prompts or device mappings are included in this report or the public issue.
+
+Validation: all 677 mocked backend tests pass with zero skips or cancellations, TypeScript `--noEmit` passes, all ten AI review policy fixtures pass, and `git diff --check` is clean. The provider-schema regressions fail against the original implementation and pass with the change. HTTP fixture tests require local loopback access; final suite results come from the authorized run. Provider compatibility and quality remain unverified by paid live calls in this review. Release the service and eval worker through the normal deployment process, then inspect subsequent scheduled results.

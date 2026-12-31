@@ -30,7 +30,8 @@ Already-satisfied steps are successful and alreadySatisfied=true. Different vali
 Use stable semantic objective keys such as device_ready, app_ready, requested_content_playing, entity_resolved, task_scheduled, task_updated, occurrence_cancelled, family_cancelled, request_routed, confirmation_obtained, followup_requested and memory_saved. Reuse compatible existing group objectives within this agent and starting states, and create a new semantic objective only when no existing objective fits. Starting state must describe state BEFORE that step, never its final verdict. Missing validation does not create a different group.
 Context must retain the requested task, target, app, and initial state. Use 'unknown' for missing context rather than guessing a simulated scenario. For simulations copy the supplied comparison context exactly. For recorded runs align to a supplied scenario context only when the evidence supports every field.
 Return only the JSON object. Each substantive judgment must cite evidence. Reporting pass means the response is justified, reporting fail means a contradicted or demonstrably unsupported claim, and reporting unknown means the record cannot establish support. Avoid a single averaged score.`;
-const CATEGORICAL_GRADER_VERSION = digest({ prompt: JUDGE_PROMPT, schema: gradeSchema.toJSONSchema(), policy: 2 });
+const GENERATION_VERSION = "structured-output-1";
+const CATEGORICAL_GRADER_VERSION = digest({ prompt: JUDGE_PROMPT, schema: gradeSchema.toJSONSchema(), policy: 2, generation: GENERATION_VERSION });
 export const recordedGradeSchema = gradeSchema.extend({ scoringAssessment: scoringAssessmentSchema }).strict();
 export const RECORDED_JUDGE_PROMPT = `${JUDGE_PROMPT}
 For this RECORDED TVAgent run, also supply scoringAssessment. Do NOT output a numeric score: code applies a fixed, versioned rubric to your semantic assessments.
@@ -54,7 +55,7 @@ Sufficient evidence assessments must cite retained evidence. Insufficient compon
 An unjustified completion claim needs a demonstrable contradiction or lack of support in a sufficiently complete record, not merely missing telemetry. A complete record of failed reasonable recovery and honest failure can be sufficient to establish none progress with no avoidable mistakes.
 Return only the supplied JSON schema, including scoringAssessment even when one or more components are insufficient. Never replace missing structured fields or invalid judgments with a guessed score.`;
 export const RECORDED_GRADER_VERSION = digest({
-  prompt: RECORDED_JUDGE_PROMPT, schema: recordedGradeSchema.toJSONSchema(), rubric: SCORING_RUBRIC,
+  prompt: RECORDED_JUDGE_PROMPT, schema: recordedGradeSchema.toJSONSchema(), rubric: SCORING_RUBRIC, generation: GENERATION_VERSION,
 });
 // A shared configuration version keeps cross-mode comparisons possible after both modes are regraded.
 export const GRADER_VERSION = digest({ categorical: CATEGORICAL_GRADER_VERSION, recorded: RECORDED_GRADER_VERSION });
@@ -88,25 +89,39 @@ export function makeJudge(generate: GenerateJudge): Judge {
 }
 export async function createLlmJudge(model: string, knownContexts: ComparisonContext[] = [], additionalInstructions = "", reasoningEffort?: ReasoningEffort): Promise<Judge> {
   const selectedModel = resolveModelSettings(model, reasoningEffort);
-  const [{ generateText }, { azureProvider }] = await Promise.all([import("ai"), import("../ai")]);
+  const [{ generateText, Output, NoObjectGeneratedError }, { azureProvider }] = await Promise.all([import("ai"), import("../ai")]);
   return makeJudge(async (system, assessment, groups, signal) => {
+    const schema = supportsTaskScoring(assessment) ? recordedGradeSchema : gradeSchema;
     const { metrics: _metrics, trace: _trace, ...gradingAssessment } = assessment;
     const packet = { ...gradingAssessment, evaluationScope: assessment.evaluationScope ?? (assessment.agentId === "realtime" ? "routing" : "execution"),
       evidence: assessment.evidence.map(({ image, ...item }) => ({ ...item, hasImage: Boolean(image) })) };
     const content: Array<{ type: "text"; text: string } | { type: "image"; image: string }> = [
       { type: "text", text: JSON.stringify({
-        schema: (supportsTaskScoring(assessment) ? recordedGradeSchema : gradeSchema).toJSONSchema(),
+        schema: schema.toJSONSchema(),
         evidencePacket: packet, existingGroups: groups, knownContexts,
       }) },
     ];
     for (const evidence of assessment.evidence) if (evidence.image) {
       content.push({ type: "text", text: `Evidence image ${evidence.id}: ${evidence.text}` }, { type: "image", image: evidence.image });
     }
-    const result = await generateText({ model: azureProvider(selectedModel?.model ?? "", selectedModel?.resourceName), ...reasoningSettings(selectedModel?.reasoningEffort), system: [system, additionalInstructions].filter(Boolean).join("\n"), messages: [{ role: "user", content }], abortSignal: signal, maxRetries: 0 });
-    const text = result.text.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
-    // SDK aggregate usage drops the raw provider details needed to distinguish absent counts from zero.
-    const usage = sumUsage(result.steps.map(step => reportedModelUsage(step.usage, step.usage.raw)));
-    try { return { output: JSON.parse(text), usage }; }
-    catch (error) { throw new EvalGradingError(error, usage); }
+    try {
+      const result = await generateText({
+        model: azureProvider(selectedModel?.model ?? "", selectedModel?.resourceName),
+        ...reasoningSettings(selectedModel?.reasoningEffort),
+        output: Output.object({ schema }),
+        system: [system, additionalInstructions].filter(Boolean).join("\n"),
+        messages: [{ role: "user", content }], abortSignal: signal, maxRetries: 0,
+      });
+      // SDK aggregate usage drops the raw provider details needed to distinguish absent counts from zero.
+      const usage = sumUsage(result.steps.map(step => reportedModelUsage(step.usage, step.usage.raw)));
+      try { return { output: result.output, usage }; }
+      catch (error) { throw new EvalGradingError(error, usage); }
+    } catch (error) {
+      // Structured-output validation can fail before generateText returns its result.
+      if (NoObjectGeneratedError.isInstance(error)) {
+        throw new EvalGradingError(error, error.usage && reportedModelUsage(error.usage, error.usage.raw));
+      }
+      throw error;
+    }
   });
 }
