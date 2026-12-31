@@ -1,4 +1,4 @@
-import dotenv from "dotenv";
+import { loadEnvironment } from "../settings";
 import { evalModelOverride } from "../modelSettings";
 import { randomUUID } from "node:crypto";
 import { EvalStore } from "./store";
@@ -27,7 +27,7 @@ export interface EvalJob {
   workerPid?: number;
 }
 export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<void> {
-  dotenv.config({ quiet: true });
+  loadEnvironment();
   const release = await store.acquire();
   if (!release) throw new Error("Another offline eval worker is active");
   const controller = new AbortController();

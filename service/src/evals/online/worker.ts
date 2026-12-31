@@ -1,4 +1,4 @@
-import dotenv from "dotenv";
+import { loadEnvironment } from "../../settings";
 import { setTimeout as delay } from "node:timers/promises";
 import { EvalStore } from "../store";
 import { installNetworkBoundary } from "../network";
@@ -19,7 +19,7 @@ async function loadJudges(): Promise<OnlineJudges> {
 }
 
 export async function runOnlineWorker(signal: AbortSignal): Promise<void> {
-  dotenv.config({ quiet: true });
+  loadEnvironment();
   const config = onlineEvalConfig();
   if (!config.enabled) return;
   const store = new EvalStore(config.directory);

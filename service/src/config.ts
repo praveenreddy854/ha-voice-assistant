@@ -1,10 +1,10 @@
 import { MODEL_CATALOG, regionForDeployment } from "./modelCatalog";
 import { azureResource, defaultResourceName } from "./azureResource";
-import dotenv from "dotenv";
 import { registerLogSecret } from "./logSanitizer";
 import { type ModelSettings, modelIdentity, parseModelSettings } from "./modelSettings";
+import { loadEnvironment } from "./settings";
 
-dotenv.config();
+loadEnvironment();
 
 // ============================================================================
 // Azure OpenAI

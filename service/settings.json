@@ -1,0 +1,44 @@
+{
+  "hosted": {
+    "baseUrl": "http://192.168.1.10:3005",
+    "pages": {
+      "home": "/",
+      "telemetry": "/telemetry",
+      "dashboards": "/dashboards",
+      "evals": "/dashboards/evals",
+      "onlineEvals": "/dashboards/evals/online"
+    },
+    "api": {
+      "telemetrySessions": "/api/telemetry/sessions",
+      "telemetrySession": "/api/telemetry/sessions/:sessionId",
+      "telemetryJob": "/api/telemetry/jobs/:jobId",
+      "dashboards": "/api/dashboards",
+      "evals": "/api/evals",
+      "evalRun": "/api/evals/runs/:id",
+      "evalSessions": "/api/evals/sessions",
+      "evalSessionHistory": "/api/evals/sessions/:sessionId/history",
+      "onlineEvals": "/api/evals/online",
+      "onlineEval": "/api/evals/online/:id"
+    }
+  },
+  "env": {
+    "PORT": 3005,
+    "AZURE_OPENAI_API_VERSION": "v1",
+    "GPT_LIVE_VOICE": "marin",
+    "AZURE_SPEECH_REGION": "eastus",
+    "TV_DEFAULT_WAIT_MS": 1500,
+    "AZURE_COSMOS_DATABASE": "HomeAssistant",
+    "AZURE_COSMOS_CONTAINER": "DeviceStates",
+    "AZURE_COSMOS_CRON_JOBS_CONTAINER": "cron-jobs",
+    "AZURE_COSMOS_TV_FLOW_CONTAINER": "TVAgentFlowMemory",
+    "AZURE_COSMOS_MEMORY_CONTAINER": "AgentMemory",
+    "AZURE_COSMOS_SCHEDULED_TASKS_CONTAINER": "scheduled-tasks",
+    "AZURE_COSMOS_SCHEDULED_TASKS_HISTORY_CONTAINER": "scheduled-tasks-history",
+    "DEVICE_STATE_LOG_CRON": "0 * * * *",
+    "TV_FLOW_MEMORY_MIN_SIMILARITY": 0.65,
+    "TV_FLOW_MEMORY_TOP_K": 5,
+    "CAMERA_ON_DEVICE": false,
+    "AZURE_STORAGE_CONTAINER_NAME": "ftimages",
+    "OFFLINE_EVAL_ENABLED": true
+  }
+}

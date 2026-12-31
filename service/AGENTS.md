@@ -347,6 +347,8 @@ npm run traces:errors
 
 ### Environment Variables
 
+Non-secret values live in `settings.json` under `env`; secrets, account names and device identifiers live in `.env`. The process environment and `.env` override `settings.json` (`src/settings.ts`). See the root [AGENTS.md](../AGENTS.md) for the hosted telemetry, eval and database access rules.
+
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `AZURE_OPENAI_RESOURCE_NAME_EUS` / `AZURE_OPENAI_RESOURCE_NAME_EUS2` | Foundry resource name for each region | - |
