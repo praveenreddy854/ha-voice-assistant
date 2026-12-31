@@ -141,6 +141,15 @@ const wordingOnly: Array<[string, Step[], Step[]]> = [
   ["passing steps on unrelated evidence", [["request_routed", "pass", [0]]], [["target_kept", "pass", [1]]]],
   ["unknown steps without evidence", [["state_verified", "unknown", []]], [["final state seen", "unknown", []]]],
   ["the same objective and verdict on different evidence plus a reworded pass", [["target_kept", "fail", [0]], ["a", "pass", [1]]], [["target_kept", "fail", [2]], ["b", "pass", [1]]]],
+  ["a citation used only by one judge is not attributed to the other", [[
+    "ready", "pass", [0],
+  ], ["playing", "fail", [1]]], [["ready", "pass", [2]], ["video absent", "fail", [1, 2]]]],
+  ["repeated failures covered by a merged step", [[
+    "entity_resolved", "fail", [0],
+  ], ["entity_resolved", "fail", [1]]], [["entity_resolved", "fail", [0, 1]]]],
+  ["matching uncited verdicts with reordered objectives", [[
+    "first", "unknown", [],
+  ], ["second", "not_applicable", []]], [["other", "not_applicable", []], ["reworded", "unknown", []]]],
   ["mixed verdicts on shared evidence when the other steps match by objective", [["request_routed", "pass", [0]], ["target_kept", "fail", [0]]], [["request_routed", "pass", [0]], ["device retained", "fail", [0]]]],
 ];
 for (const [name, primary, reviewer] of wordingOnly) test(`step differences do not require review: ${name}`, async () => {
@@ -160,6 +169,18 @@ const conflicting: Array<[string, Step[], Step[]]> = [
   ["a step without evidence that the other judge passed", [["state_verified", "unknown", []]], [["final state seen", "pass", [0]]]],
   ["mixed verdicts on shared evidence that wording cannot pair", [["ready", "pass", [0]], ["playing", "fail", [0]]], [["video started", "pass", [0]], ["tv on", "fail", [0]]]],
   ["a repeated objective with its verdicts swapped between evidence", [["phase", "pass", [0]], ["phase", "fail", [1]]], [["phase", "fail", [0]], ["phase", "pass", [1]]]],
+  ["identical objectives with evidence swapped between opposite verdicts", [[
+    "ready", "pass", [0],
+  ], ["playing", "fail", [1]]], [["ready", "pass", [1]], ["playing", "fail", [0]]]],
+  ["an unpaired occurrence of a repeated failed objective", [[
+    "entity_resolved", "fail", [0],
+  ], ["entity_resolved", "fail", [1]]], [["entity_resolved", "fail", [0]]]],
+  ["one uncited unknown cannot cover two unknown steps", [[
+    "first", "unknown", [],
+  ], ["second", "unknown", []]], [["first", "unknown", []]]],
+  ["an uncited match cannot cover a separate cited unknown step", [[
+    "first", "unknown", [0],
+  ], ["first", "unknown", []]], [["first", "unknown", []]]],
   ["another step failing on evidence a matching objective passed", [["ready", "pass", [0]]], [["ready", "pass", [1]], ["playing", "fail", [0]]]],
 ];
 for (const [name, primary, reviewer] of conflicting) test(`step conflict requires review: ${name}`, async () => {

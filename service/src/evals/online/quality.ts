@@ -27,33 +27,49 @@ export interface OnlineQuality {
 }
 
 /**
- * Objectives are free text, so steps are compared through the evidence they cite, or an identical objective.
- * Anything that cannot be shown to agree is a conflict: a step that did not pass needs a counterpart with the
- * same verdict. Only passing steps may be split, merged or omitted freely.
+ * Compare original citations before falling back to the objective of a single step.
+ * An unmatched non-passing step requires review. A shared citation can cover split or merged steps.
  */
 function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
   const matched = new Set<StepGrade>();
-  const same = (left: StepGrade, right: StepGrade) => left.objective === right.objective && left.verdict === right.verdict;
-  const verdicts = (steps: StepGrade[]) => [...new Set(steps.map(step => step.verdict))].sort().join();
-  const citations = (step: StepGrade) => {
-    // An objective with one verdict throughout is one agreed step, so an extra citation by one judge is not a conflict.
-    const peers = [...a, ...b].filter(other => other.objective === step.objective);
-    return (peers.every(other => other.verdict === step.verdict) ? peers : [step])
-      // Steps without evidence (only unknown or not_applicable) are compared with each other.
-      .flatMap(other => other.evidenceIds.length ? other.evidenceIds : [""]);
-  };
-  for (const keys of [(step: StepGrade) => [step.objective], citations]) {
-    for (const key of new Set(a.flatMap(keys))) {
-      const left = a.filter(step => keys(step).includes(key)), right = b.filter(step => keys(step).includes(key));
-      if (!right.length) continue;
-      if (verdicts(left) !== verdicts(right)) return true;
-      // Mixed verdicts on one item may be swapped between steps; only identical objectives can rule that out.
-      const unpaired = [...left.filter(step => !right.some(other => same(step, other))), ...right.filter(step => !left.some(other => same(step, other)))];
-      if (new Set(unpaired.map(step => step.verdict)).size > 1) return true;
-      for (const step of [...left, ...right]) matched.add(step);
+  const agreesWith = (step: StepGrade, peers: StepGrade[]) => peers.some(peer => peer.verdict === step.verdict);
+  const sameObjective = (step: StepGrade, peers: StepGrade[]) =>
+    peers.some(peer => peer.objective === step.objective && peer.verdict === step.verdict);
+
+  for (const id of new Set(a.flatMap(step => step.evidenceIds))) {
+    const left = a.filter(step => step.evidenceIds.includes(id));
+    const right = b.filter(step => step.evidenceIds.includes(id));
+    if (!right.length) continue;
+    if (!left.some(step => agreesWith(step, right))) return true;
+
+    // Mixed verdicts on a shared citation may be swapped. Identical objectives can disambiguate them.
+    const unpaired = [
+      ...left.filter(step => !sameObjective(step, right)),
+      ...right.filter(step => !sameObjective(step, left)),
+    ];
+    if (new Set(unpaired.map(step => step.verdict)).size > 1) return true;
+    left.filter(step => agreesWith(step, right)).forEach(step => matched.add(step));
+    right.filter(step => agreesWith(step, left)).forEach(step => matched.add(step));
+  }
+
+  for (const objective of new Set(a.map(step => step.objective))) {
+    const left = a.filter(step => step.objective === objective);
+    const right = b.filter(step => step.objective === objective);
+    if (!right.length) continue;
+    if (!left.some(step => agreesWith(step, right))) return true;
+
+    // Repeated objectives may refer to different occurrences. They need their own evidence match.
+    if (left.length === 1 && right.length === 1) {
+      matched.add(left[0]);
+      matched.add(right[0]);
     }
   }
-  return [...a, ...b].some(step => step.verdict !== "pass" && !matched.has(step));
+
+  const unmatched = (steps: StepGrade[]) => steps.filter(step => !matched.has(step) && step.verdict !== "pass");
+  const left = unmatched(a), right = unmatched(b);
+  if ([...left, ...right].some(step => step.evidenceIds.length > 0)) return true;
+  // Count each remaining uncited occurrence once, even when the objective wording differs.
+  return JSON.stringify(left.map(step => step.verdict).sort()) !== JSON.stringify(right.map(step => step.verdict).sort());
 }
 
 /** No averaging away a disagreement or converting missing evidence into a pass. */
