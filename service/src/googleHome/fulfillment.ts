@@ -59,7 +59,7 @@ export class GoogleHomeFulfillment {
     private readonly now: () => number = Date.now
   ) {}
 
-  /** Always resolves to a response body that is valid for the intent. */
+  /** Returns an intent response. A failed disconnect propagates to the HTTP error handler. */
   async handle(body: unknown): Promise<object> {
     const rawId = (body as { requestId?: unknown } | undefined)?.requestId;
     const parsed = requestSchema.safeParse(body);
@@ -67,6 +67,10 @@ export class GoogleHomeFulfillment {
       return errorResponse(typeof rawId === "string" ? rawId : "", "hardError");
     }
     const { requestId, inputs: [{ intent, payload }] } = parsed.data;
+    if (intent === "action.devices.DISCONNECT") {
+      this.revoke();
+      return {};
+    }
     try {
       switch (intent) {
         case "action.devices.SYNC":
@@ -81,9 +85,6 @@ export class GoogleHomeFulfillment {
           if (!execute.success) return errorResponse(requestId, "hardError");
           return await this.executeOnce(requestId, execute.data.commands);
         }
-        case "action.devices.DISCONNECT":
-          this.revoke();
-          return {};
         default:
           return errorResponse(requestId, "functionNotSupported");
       }
@@ -212,12 +213,18 @@ export class GoogleHomeFulfillment {
     }
 
     // Home Assistant accepted the command; claim SUCCESS only once the state shows it.
-    const after = await getHAEntityState(id, { abortSignal }).catch(() => undefined);
-    if (after && isOffline(after)) return OFFLINE;
-    const current = after && kind.states(after);
-    const expected = Object.assign({}, ...actions.map(({ expectedStates }) => expectedStates));
-    return current && Object.keys(expected).every((key) => current[key] === expected[key])
-      ? { status: "SUCCESS", states: { online: true, ...current } }
-      : { status: "PENDING" };
+    try {
+      const after = await getHAEntityState(id, { abortSignal });
+      if (isOffline(after)) return OFFLINE;
+      const current = kind.states(after);
+      if (!current) return failed("transientError");
+      const expected = Object.assign({}, ...actions.map(({ expectedStates }) => expectedStates));
+      return Object.keys(expected).every((key) => current[key] === expected[key])
+        ? { status: "SUCCESS", states: { online: true, ...current } }
+        : { status: "PENDING" };
+    } catch (error) {
+      console.error("[GoogleHome] State verification failed:", safeErrorDetails(error));
+      return failed("transientError");
+    }
   }
 }

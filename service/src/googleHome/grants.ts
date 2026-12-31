@@ -92,10 +92,11 @@ export class GoogleHomeGrants {
   }
 
   revoke(): void {
+    // Keep the current link retryable if the persisted grant cannot be removed.
+    fs.rmSync(this.config.grantFile, { force: true });
     this.grant = undefined;
     this.accessTokens.clear();
     this.codes.clear();
-    fs.rmSync(this.config.grantFile, { force: true });
   }
 
   private issueAccessToken(): string {

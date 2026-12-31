@@ -128,7 +128,10 @@ test("OAuth: owner logs in, Google exchanges the code and completes SYNC", async
   assert.equal(page.status, 200);
   assert.equal(page.headers.get("cache-control"), "no-store");
   assert.match(page.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
-  assert.match(await page.text(), /type="password"/);
+  const html = await page.text();
+  assert.match(html, /type="password"/);
+  assert.match(html, /Link Home Assistant Voice Assistant to Google/);
+  assert.match(html, /you authorize Google to control the lights and switches/);
 
   const redirected = await home.login();
   assert.equal(redirected.status, 302);
@@ -281,6 +284,26 @@ test("DISCONNECT revokes access and refresh tokens, including after a restart", 
   assert.equal(home.post.mock.callCount(), 0);
 });
 
+test("DISCONNECT can be retried if grant removal fails", async (t) => {
+  const home = await setup(t);
+  const { access_token, refresh_token } = await home.link();
+  t.mock.method(fs, "rmSync", () => {
+    throw new Error("Cannot remove stored grant");
+  }, { times: 1 });
+
+  const failed = await home.send(access_token, intent("DISCONNECT"));
+  assert.equal(failed.status, 500);
+  assert.deepEqual(failed.body, { error: "server_error" });
+  assert.ok(fs.existsSync(home.config.grantFile));
+
+  const retried = await home.send(access_token, intent("DISCONNECT"));
+  assert.equal(retried.status, 200);
+  assert.deepEqual(retried.body, {});
+  assert.ok(!fs.existsSync(home.config.grantFile));
+  assert.equal((await home.send(access_token, intent("SYNC"))).status, 401);
+  assert.equal((await (await home.start()).refresh(refresh_token)).status, 400);
+});
+
 test("missing and unknown tokens never reach Home Assistant", async (t) => {
   const home = await setup(t);
   for (const token of [undefined, "unknown"]) {
@@ -340,6 +363,25 @@ test("EXECUTE does not claim success before the state changes", async (t) => {
   home.post.mock.mockImplementation(async () => ({ status: 200, data: [] }));
   const response = await home.send(access_token, intent("EXECUTE", onOff([LIGHT])));
   assert.deepEqual(response.body.payload.commands, [{ ids: [LIGHT], status: "PENDING" }]);
+});
+
+test("EXECUTE reports a failed state check for the affected device", async (t) => {
+  const home = await setup(t);
+  const { access_token } = await home.link();
+  home.get.mock.mockImplementation(async (url: string) => {
+    const id = /\/api\/states\/(.+)$/.exec(url)?.[1];
+    if (id === LIGHT) throw new Error("State request timed out");
+    return { status: 200, data: id ? home.entities.get(id) : [...home.entities.values()] };
+  });
+  const request = intent("EXECUTE", onOff([LIGHT, SWITCH]));
+  const response = await home.send(access_token, request);
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.payload.commands, [
+    { ids: [LIGHT], status: "ERROR", errorCode: "transientError" },
+    { ids: [SWITCH], status: "SUCCESS", states: { online: true, on: true } },
+  ]);
+  assert.deepEqual((await home.send(access_token, request)).body, response.body);
+  assert.equal(home.post.mock.callCount(), 2);
 });
 
 test("repeated request IDs act once and return the original result", async (t) => {

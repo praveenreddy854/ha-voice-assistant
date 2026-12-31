@@ -44,12 +44,13 @@ function createLimiter(limit: number, windowMs: number, now: () => number) {
 // The form has no action, so it posts back to this URL with the OAuth query intact.
 const loginPage = (message = "") => `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Link Google Home</title><h1>Link Google Home</h1>
-<p>Google Home will be able to control the lights and switches you have exposed.</p>
+<title>Link Home Assistant Voice Assistant to Google</title>
+<h1>Link Home Assistant Voice Assistant to Google</h1>
+<p>By linking your account, you authorize Google to control the lights and switches you have exposed.</p>
 <p role="alert">${message}</p>
 <form method="post"><label>Owner password
 <input type="password" name="password" autocomplete="current-password" required autofocus></label>
-<button>Link</button></form></html>`;
+<button>Agree and link</button></form></html>`;
 
 export function createGoogleHomeRouter(
   config: GoogleHomeConfig,
@@ -155,7 +156,7 @@ export function createGoogleHomeRouter(
     const requestId = typeof req.body?.requestId === "string" ? req.body.requestId : "";
     const token = /^Bearer (\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
     if (!token || !grants.isAccessTokenValid(token)) {
-      // Google refreshes its access token on 401; other failures must use HTTP 200.
+      // Google refreshes its access token on 401.
       res.status(401).set("WWW-Authenticate", 'Bearer error="invalid_token"')
         .json(errorResponse(requestId, "authFailure"));
       return;
