@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createPrivateKey, randomUUID, sign, type KeyObject } from "node:crypto";
+import { createPrivateKey, randomUUID, sign, X509Certificate, type KeyObject } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -32,7 +32,13 @@ interface Issued {
   key: KeyObject;
 }
 
-function issue(name: string, extensions: string, issuer?: string, reuseKeyOf?: string): Issued {
+function issue(
+  name: string,
+  extensions: string,
+  issuer?: string,
+  reuseKeyOf?: string,
+  days = 30
+): Issued {
   const file = (suffix: string) => path.join(pkiDir, suffix);
   const keyFile = file(`${reuseKeyOf ?? name}.key`);
   const run = (...args: string[]) => execFileSync("openssl", args, { stdio: "pipe" });
@@ -40,7 +46,7 @@ function issue(name: string, extensions: string, issuer?: string, reuseKeyOf?: s
   writeFileSync(file("ext.cnf"), extensions);
   run("req", "-new", "-key", keyFile, "-subj", `/CN=${reuseKeyOf ?? name}`, "-out", file("req.csr"));
   run(
-    "x509", "-req", "-sha256", "-days", "30", "-in", file("req.csr"),
+    "x509", "-req", "-sha256", "-days", String(days), "-in", file("req.csr"),
     "-extfile", file("ext.cnf"), "-out", file(`${name}.crt`),
     ...(issuer
       ? ["-CA", file(`${issuer}.crt`), "-CAkey", file(`${issuer}.key`), "-set_serial", String(Date.now())]
@@ -60,6 +66,7 @@ const leaf = issue("leaf", ALEXA_LEAF, "intermediate");
 issue("legacy", CA);
 const crossSignedRoot = issue("cross-root", CA, "legacy", "root");
 const wrongHostLeaf = issue("wrong-host", "subjectAltName=DNS:example.com\n", "intermediate");
+const subjectOnlyLeaf = issue("echo-api.amazon.com", "basicConstraints=CA:FALSE\n", "intermediate");
 const notACa = issue("not-a-ca", ALEXA_LEAF, "intermediate");
 const leafFromNonCa = issue("bad-issuer", ALEXA_LEAF, "not-a-ca");
 const rogueLeaf = issue("rogue", ALEXA_LEAF, "legacy");
@@ -398,6 +405,36 @@ test("reports slow work as unfinished, then its real result, without rerunning i
   );
 });
 
+test("a reply to the wait prompt cannot answer an unheard confirmation", async () => {
+  const beginConfirmation = deferred();
+  const pendingConfirmation = deferred();
+  const answers: string[] = [];
+  await withSkill(
+    async ({ requestInput }) => {
+      await beginConfirmation.promise;
+      const pending = requestInput("Should I unlock the front door?", "action_confirmation");
+      pendingConfirmation.resolve();
+      answers.push(await pending);
+      return { success: true, message: "Done." };
+    },
+    async ({ commands, send }) => {
+      const waiting = await send({ command: "unlock the front door" });
+      assert.match(speech(waiting), /Should I check again/);
+
+      beginConfirmation.resolve();
+      await pendingConfirmation.promise;
+      const question = await send({ intent: "AMAZON.YesIntent" });
+      assert.equal(speech(question), "Should I unlock the front door?");
+      assert.deepEqual(answers, []);
+
+      assert.equal(speech(await send({ intent: "AMAZON.YesIntent" })), "Done.");
+      assert.deepEqual(answers, ["yes"]);
+      assert.deepEqual(commands, ["unlock the front door"]);
+    },
+    { responseBudgetMs: 50 }
+  );
+});
+
 test("stopping slow work aborts it without claiming nothing happened", async () => {
   let aborted = false;
   await withSkill(
@@ -456,6 +493,10 @@ test("validates the certificate chain, host name, and validity period", async ()
     /not trusted/
   );
   await assert.rejects(check(wrongHostLeaf.pem + intermediate.pem, wrongHostLeaf.key), /not for the Alexa service/);
+  await assert.rejects(
+    check(subjectOnlyLeaf.pem + intermediate.pem, subjectOnlyLeaf.key),
+    /not for the Alexa service/
+  );
   await assert.rejects(check("", leaf.key), /not for the Alexa service/);
   await assert.rejects(check(goodChain, leaf.key, () => Date.now() + 31 * DAY_MS), /validity period/);
   await assert.rejects(check(goodChain, leaf.key, () => Date.now() - DAY_MS), /validity period/);
@@ -475,6 +516,31 @@ test("caches the chain but rechecks its expiry", async () => {
   assert.equal(downloads, 1);
   now += 31 * DAY_MS;
   await assert.rejects(verify(...args), /validity period/);
+  assert.equal(downloads, 2);
+});
+
+test("downloads a renewed certificate from the same URL when the cached one expires", async () => {
+  const oldLeaf = issue("old-leaf", ALEXA_LEAF, "intermediate", undefined, 1);
+  let now = Date.now();
+  let servedLeaf = oldLeaf;
+  let downloads = 0;
+  const verify = createAlexaSignatureVerifier({
+    downloadChain: async () => {
+      downloads += 1;
+      return servedLeaf.pem + intermediate.pem;
+    },
+    trustedRoots: [root.pem],
+    now: () => now,
+  });
+  const body = Buffer.from("body");
+  await verify(body, CERT_URL, signBody("body", oldLeaf.key));
+  assert.equal(downloads, 1);
+
+  now = Date.parse(new X509Certificate(oldLeaf.pem).validTo) + 1000;
+  servedLeaf = leaf;
+  await verify(body, CERT_URL, signBody("body", leaf.key));
+  await verify(body, CERT_URL, signBody("body", leaf.key));
+  assert.equal(downloads, 2);
 });
 
 test("accepts only Amazon's certificate URL form", () => {

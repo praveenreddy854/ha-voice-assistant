@@ -3,7 +3,7 @@ import { rootCertificates } from "tls";
 
 const CERT_HOST = "s3.amazonaws.com";
 const CERT_PATH_PREFIX = "/echo.api/";
-const CERT_SAN = "DNS:echo-api.amazon.com";
+const CERT_SAN = "echo-api.amazon.com";
 const CERT_DOWNLOAD_TIMEOUT_MS = 2000;
 
 export type AlexaSignatureVerifier = (
@@ -55,24 +55,48 @@ function isIssuedBy(cert: X509Certificate, issuer: X509Certificate): boolean {
   return issuer.ca && cert.checkIssued(issuer) && cert.verify(issuer.publicKey);
 }
 
-function assertTrustedChain(
+interface CertificateValidity {
+  validFrom: number;
+  validTo: number;
+}
+
+function certificateValidity(cert: X509Certificate): CertificateValidity {
+  return { validFrom: Date.parse(cert.validFrom), validTo: Date.parse(cert.validTo) };
+}
+
+function isCurrent({ validFrom, validTo }: CertificateValidity, now: number): boolean {
+  return now >= validFrom && now <= validTo;
+}
+
+function trustedChainValidity(
   chain: X509Certificate[],
   roots: X509Certificate[],
   now: number
-): void {
-  const isCurrent = (cert: X509Certificate) =>
-    now >= Date.parse(cert.validFrom) && now <= Date.parse(cert.validTo);
-
-  if (!chain[0]?.subjectAltName?.split(", ").includes(CERT_SAN)) {
+): CertificateValidity {
+  if (!chain[0]?.checkHost(CERT_SAN, { subject: "never", wildcards: false })) {
     throw new Error("The signing certificate is not for the Alexa service.");
   }
   // Stop at the first certificate issued by a trusted root. Amazon also sends
   // cross-signed roots whose legacy issuer is no longer in Node's root store.
+  let validFrom = -Infinity;
+  let validTo = Infinity;
   for (const [index, cert] of chain.entries()) {
-    if (!isCurrent(cert)) {
+    const validity = certificateValidity(cert);
+    if (!isCurrent(validity, now)) {
       throw new Error("The signing certificate chain is outside its validity period.");
     }
-    if (roots.some((root) => isCurrent(root) && isIssuedBy(cert, root))) return;
+    validFrom = Math.max(validFrom, validity.validFrom);
+    validTo = Math.min(validTo, validity.validTo);
+    const trustedRoot = roots.find(
+      (root) => isCurrent(certificateValidity(root), now) && isIssuedBy(cert, root)
+    );
+    if (trustedRoot) {
+      const rootValidity = certificateValidity(trustedRoot);
+      return {
+        validFrom: Math.max(validFrom, rootValidity.validFrom),
+        validTo: Math.min(validTo, rootValidity.validTo),
+      };
+    }
     const issuer = chain[index + 1];
     if (!issuer || !isIssuedBy(cert, issuer)) break;
   }
@@ -92,20 +116,24 @@ export function createAlexaSignatureVerifier(
   const roots = (options.trustedRoots ?? rootCertificates).map(
     (pem) => new X509Certificate(pem)
   );
-  let cached: { url: string; chain: X509Certificate[] } | undefined;
+  let cached: {
+    url: string;
+    leaf: X509Certificate;
+    validity: CertificateValidity;
+  } | undefined;
 
   return async (body, certChainUrl, signature) => {
     if (!certChainUrl || !signature) {
       throw new Error("The Alexa signature headers are missing.");
     }
     const url = normalizeCertChainUrl(certChainUrl);
-    const chain =
-      cached?.url === url ? cached.chain : parseChain(await downloadChain(url));
-    assertTrustedChain(chain, roots, now());
-    cached = { url, chain };
-    if (
-      !verify("sha256", body, chain[0].publicKey, Buffer.from(signature, "base64"))
-    ) {
+    let entry = cached;
+    if (!entry || entry.url !== url || !isCurrent(entry.validity, now())) {
+      const chain = parseChain(await downloadChain(url));
+      entry = { url, leaf: chain[0], validity: trustedChainValidity(chain, roots, now()) };
+      cached = entry;
+    }
+    if (!verify("sha256", body, entry.leaf.publicKey, Buffer.from(signature, "base64"))) {
       throw new Error("The Alexa request signature does not match.");
     }
   };

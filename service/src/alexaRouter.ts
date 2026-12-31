@@ -59,6 +59,11 @@ const envelopeSchema = z.object({
 });
 type AlexaEnvelope = z.infer<typeof envelopeSchema>;
 
+interface AlexaConversation {
+  conversationId: string;
+  inputPresented: boolean;
+}
+
 function say(text: string) {
   return {
     version: "1.0",
@@ -98,7 +103,7 @@ export function createAlexaRouter(options: AlexaRouterOptions): express.Router {
   const responseBudgetMs = options.responseBudgetMs ?? RESPONSE_BUDGET_MS;
   const seenRequestIds = new Map<string, number>();
   // Alexa session ID to the Text Assistant session it is waiting on.
-  const conversations = new Map<string, string>();
+  const conversations = new Map<string, AlexaConversation>();
   let rateWindow = { startedAt: 0, count: 0 };
 
   function parseEnvelope(body: unknown): AlexaEnvelope {
@@ -159,9 +164,9 @@ export function createAlexaRouter(options: AlexaRouterOptions): express.Router {
   function currentSnapshot(
     alexaSessionId: string
   ): TextAssistantSessionSnapshot | undefined {
-    const conversationId = conversations.get(alexaSessionId);
-    return conversationId
-      ? sessions.get(ALEXA_HISTORY_SCOPE, conversationId)
+    const conversation = conversations.get(alexaSessionId);
+    return conversation
+      ? sessions.get(ALEXA_HISTORY_SCOPE, conversation.conversationId)
       : undefined;
   }
 
@@ -181,6 +186,8 @@ export function createAlexaRouter(options: AlexaRouterOptions): express.Router {
     }
     const message = redactLogText(snapshot.message);
     if (snapshot.status === "input_required") {
+      const conversation = conversations.get(alexaSessionId);
+      if (conversation) conversation.inputPresented = true;
       return ask(`${note}${message}`, message);
     }
     conversations.delete(alexaSessionId);
@@ -196,16 +203,18 @@ export function createAlexaRouter(options: AlexaRouterOptions): express.Router {
       if (!currentSnapshot(id)) conversations.delete(id);
     }
     const { conversationId } = sessions.start(ALEXA_HISTORY_SCOPE, command);
-    conversations.set(alexaSessionId, conversationId);
+    conversations.set(alexaSessionId, { conversationId, inputPresented: false });
     return report(alexaSessionId, deadline);
   }
 
-  function answer(alexaSessionId: string, text: string, deadline: number) {
-    sessions.submitInput(
-      ALEXA_HISTORY_SCOPE,
-      conversations.get(alexaSessionId)!,
-      text
-    );
+  function answer(
+    alexaSessionId: string,
+    conversation: AlexaConversation,
+    text: string,
+    deadline: number
+  ) {
+    conversation.inputPresented = false;
+    sessions.submitInput(ALEXA_HISTORY_SCOPE, conversation.conversationId, text);
     return report(alexaSessionId, deadline);
   }
 
@@ -228,11 +237,15 @@ export function createAlexaRouter(options: AlexaRouterOptions): express.Router {
     intent: NonNullable<AlexaEnvelope["request"]["intent"]>,
     deadline: number
   ) {
+    const conversation = conversations.get(alexaSessionId);
     const snapshot = currentSnapshot(alexaSessionId);
     const pending = snapshot?.status === "input_required" ? snapshot : undefined;
-    // A finished request whose result has not been spoken yet also counts.
-    const unreported = conversations.has(alexaSessionId) && !pending;
+    // Only submit a reply after this session has spoken the pending question.
+    const awaitingAnswer =
+      pending && conversation?.inputPresented ? conversation : undefined;
+    const unreported = conversation && !awaitingAnswer;
     const reask = (text: string) => {
+      if (pending && conversation) conversation.inputPresented = true;
       const question = pending
         ? redactLogText(pending.message)
         : unreported
@@ -244,7 +257,7 @@ export function createAlexaRouter(options: AlexaRouterOptions): express.Router {
     switch (intent.name) {
       case "AssistantCommandIntent": {
         const command = intent.slots?.command?.value?.trim();
-        if (!command || command.length > (pending ? 1000 : 2000)) {
+        if (!command || command.length > (awaitingAnswer ? 1000 : 2000)) {
           return reask(NOT_UNDERSTOOD);
         }
         if (unreported) {
@@ -257,17 +270,21 @@ export function createAlexaRouter(options: AlexaRouterOptions): express.Router {
         if (rateLimited()) {
           return reask("That's too many requests right now, so I didn't run it. Try again in a minute.");
         }
-        return pending
-          ? answer(alexaSessionId, command, deadline)
+        return awaitingAnswer
+          ? answer(alexaSessionId, awaitingAnswer, command, deadline)
           : startCommand(alexaSessionId, command, deadline);
       }
       case "AMAZON.YesIntent":
-        if (pending) return answer(alexaSessionId, "yes", deadline);
+        if (awaitingAnswer) {
+          return answer(alexaSessionId, awaitingAnswer, "yes", deadline);
+        }
         return unreported
           ? report(alexaSessionId, deadline)
           : ask(COMMAND_PROMPT);
       case "AMAZON.NoIntent":
-        if (pending) return answer(alexaSessionId, "no", deadline);
+        if (awaitingAnswer) {
+          return answer(alexaSessionId, awaitingAnswer, "no", deadline);
+        }
         if (snapshot?.status === "running") {
           conversations.delete(alexaSessionId);
           return say("Okay. It's still running, and I haven't confirmed the result.");
