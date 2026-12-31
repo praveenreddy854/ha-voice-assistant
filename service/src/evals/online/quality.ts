@@ -26,6 +26,34 @@ export interface OnlineQuality {
   usage?: Usage;
 }
 
+const objectiveOf = (step: StepGrade) => step.objective;
+const distinctVerdicts = (steps: StepGrade[]) => [...new Set(steps.map(step => step.verdict))].sort().join(",");
+
+function sharedStepVerdictsConflict(
+  a: StepGrade[],
+  b: StepGrade[],
+  key: (step: StepGrade) => string,
+  summarize = distinctVerdicts,
+): boolean {
+  const group = (steps: StepGrade[]) => {
+    const groups = new Map<string, StepGrade[]>();
+    for (const step of steps) {
+      const id = key(step);
+      const peers = groups.get(id);
+      if (peers) peers.push(step);
+      else groups.set(id, [step]);
+    }
+    return groups;
+  };
+
+  const right = group(b);
+  for (const [id, steps] of group(a)) {
+    const peers = right.get(id);
+    if (peers && summarize(steps) !== summarize(peers)) return true;
+  }
+  return false;
+}
+
 /**
  * Compare original citations before falling back to the objective of a single step.
  * An unmatched non-passing step requires review. A shared citation can cover split or merged steps.
@@ -36,11 +64,18 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
   const sameObjective = (step: StepGrade, peers: StepGrade[]) =>
     peers.some(peer => peer.objective === step.objective && peer.verdict === step.verdict);
 
+  const cited = (steps: StepGrade[]) => steps.filter(step => step.evidenceIds.length);
+  const citedObjective = (step: StepGrade) =>
+    JSON.stringify([step.objective, [...new Set(step.evidenceIds)].sort()]);
+  // Overlapping citation sets can obscure a contradiction on the same complete set.
+  if (sharedStepVerdictsConflict(cited(a), cited(b), citedObjective)) return true;
+
   for (const id of new Set(a.flatMap(step => step.evidenceIds))) {
     const left = a.filter(step => step.evidenceIds.includes(id));
     const right = b.filter(step => step.evidenceIds.includes(id));
     if (!right.length) continue;
     if (!left.some(step => agreesWith(step, right))) return true;
+    if (sharedStepVerdictsConflict(left, right, objectiveOf)) return true;
 
     // Mixed verdicts on a shared citation may be swapped. Identical objectives can disambiguate them.
     const unpaired = [
@@ -52,7 +87,7 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
     right.filter(step => agreesWith(step, left)).forEach(step => matched.add(step));
   }
 
-  for (const objective of new Set(a.map(step => step.objective))) {
+  for (const objective of new Set(a.map(objectiveOf))) {
     const left = a.filter(step => step.objective === objective);
     const right = b.filter(step => step.objective === objective);
     if (!right.length) continue;
@@ -68,8 +103,10 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
   const unmatched = (steps: StepGrade[]) => steps.filter(step => !matched.has(step) && step.verdict !== "pass");
   const left = unmatched(a), right = unmatched(b);
   if ([...left, ...right].some(step => step.evidenceIds.length > 0)) return true;
-  // Count each remaining uncited occurrence once, even when the objective wording differs.
-  return JSON.stringify(left.map(step => step.verdict).sort()) !== JSON.stringify(right.map(step => step.verdict).sort());
+  const countedVerdicts = (steps: StepGrade[]) => steps.map(step => step.verdict).sort().join(",");
+  // Compare each shared uncited objective first so the tally only reconciles changes in wording.
+  if (sharedStepVerdictsConflict(left, right, objectiveOf, countedVerdicts)) return true;
+  return countedVerdicts(left) !== countedVerdicts(right);
 }
 
 /** No averaging away a disagreement or converting missing evidence into a pass. */
