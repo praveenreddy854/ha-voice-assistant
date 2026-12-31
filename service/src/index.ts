@@ -23,6 +23,7 @@ import cors from "cors";
 import fs from "fs";
 import path from "path";
 import {
+  ALEXA_SKILL_ID,
   HOME_ASSISTANT_URL,
   HOME_ASSISTANT_TOKEN,
   SPEECH_KEY,
@@ -56,6 +57,7 @@ import { startScheduledTaskFirer, stopScheduledTaskFirer } from "./scheduledTask
 import { startOutDirCleaner } from "./outDirCleaner";
 import { startProactiveReminders } from "./proactiveReminders";
 import { startMemoryConsolidation } from "./memory";
+import { createAlexaRouter } from "./alexaRouter";
 import { createAppleShortcutRouter } from "./appleShortcutRouter";
 import { TextAssistantSessionManager } from "./textAssistantSessions";
 import { safeErrorDetails } from "./logSanitizer";
@@ -97,6 +99,17 @@ app.use(
     sessions: appleShortcutSessions,
   })
 );
+
+// Mounted before the global JSON parser because Alexa signs the raw body.
+if (ALEXA_SKILL_ID) {
+  app.use(
+    "/api/integrations/alexa",
+    createAlexaRouter({
+      skillId: ALEXA_SKILL_ID,
+      sessions: new TextAssistantSessionManager(),
+    })
+  );
+}
 
 // Ensure data directory exists
 const DATA_DIR = path.join(__dirname, "../data");

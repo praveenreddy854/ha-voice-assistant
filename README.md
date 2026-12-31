@@ -283,6 +283,12 @@ a local-URL placeholder; local packaging injects that URL and produces an
 ignored, signed `.shortcut` file. See
 [`docs/apple-shortcuts.md`](docs/apple-shortcuts.md) for setup and safety notes.
 
+### Alexa Skill
+
+An optional private Alexa custom skill sends spoken commands to the same
+assistant. See [`docs/alexa-skill.md`](docs/alexa-skill.md) for setup and for
+exposing only its verified endpoint.
+
 ### Proactive Reminders
 
 When Azure Cosmos DB logging is enabled, a scheduled job reads the captured

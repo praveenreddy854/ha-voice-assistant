@@ -1,0 +1,30 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "en-US": {
+          "name": "My Assistant",
+          "summary": "Private voice access to a self-hosted assistant.",
+          "description": "Private development skill for a self-hosted home voice assistant. Do not publish.",
+          "examplePhrases": [
+            "Alexa, open my assistant",
+            "Alexa, ask my assistant to turn on the bathroom light"
+          ],
+          "keywords": []
+        }
+      },
+      "category": "SMART_HOME",
+      "distributionCountries": ["US"],
+      "isAvailableWorldwide": false
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://alexa.example.com/api/integrations/alexa",
+          "sslCertificateType": "Trusted"
+        }
+      }
+    }
+  }
+}

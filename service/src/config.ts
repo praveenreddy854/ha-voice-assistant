@@ -111,6 +111,13 @@ export const AZURE_OPENAI_REALTIME_API_VERSION =
 export const USER_ADDRESS = process.env.USER_ADDRESS;
 
 // ============================================================================
+// Alexa custom skill
+// ============================================================================
+
+/** The Alexa endpoint is not mounted unless this is set. */
+export const ALEXA_SKILL_ID = process.env.ALEXA_SKILL_ID?.trim();
+
+// ============================================================================
 // Azure Speech Service
 // ============================================================================
 
