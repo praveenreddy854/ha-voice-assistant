@@ -289,6 +289,13 @@ An optional private Alexa custom skill sends spoken commands to the same
 assistant. See [`docs/alexa-skill.md`](docs/alexa-skill.md) for setup and for
 exposing only its verified endpoint.
 
+### Google Home
+
+Google Home can turn chosen lights and switches on and off through a
+cloud-to-cloud integration. It is disabled until configured and requires an
+HTTPS proxy that exposes only its own paths. See
+[`docs/google-home.md`](docs/google-home.md).
+
 ### Proactive Reminders
 
 When Azure Cosmos DB logging is enabled, a scheduled job reads the captured
