@@ -17,6 +17,8 @@ Both modes are in scope and must remain distinguishable in execution, reports, a
 
 Simulated evals check orchestration in a controlled environment. Recorded-run evals assess completed real runs end to end, from the original request through intermediate objectives, recovery, and the task outcome supported by retained evidence. End-to-end assessment does not authorize new live-device execution, and incomplete retained evidence must remain distinguishable from task failure.
 
+Judges request schema-constrained output from the provider, using the categorical schema or the recorded TV scoring schema as appropriate. Local schema, evidence-reference and scoring validation still apply. Invalid output remains a grading error with reported token usage; it is never repaired with guessed judgments or automatically retried. The generation contract is part of the grader version, and historical attempts are preserved without regrading.
+
 Spending limits are deferred by user choice. The runner, dashboard at `/dashboards/evals`, and backend-host scheduler are implemented. `OFFLINE_EVAL_ENABLED=false` disables daily scheduling; it is enabled by default when the backend starts.
 
 ### Agreed recorded-run scheduling direction
