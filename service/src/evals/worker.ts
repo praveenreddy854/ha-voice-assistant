@@ -1,4 +1,4 @@
-import dotenv from "dotenv";
+import { loadEnvironment } from "../settings";
 import { evalModelOverride } from "../modelSettings";
 import { randomUUID } from "node:crypto";
 import { EvalStore } from "./store";
@@ -27,7 +27,7 @@ export interface EvalJob {
   workerPid?: number;
 }
 export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<void> {
-  dotenv.config({ quiet: true });
+  loadEnvironment();
   const release = await store.acquire();
   if (!release) throw new Error("Another offline eval worker is active");
   const controller = new AbortController();
@@ -46,8 +46,8 @@ export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<
     const { evalModelHosts } = await import("./modelHosts");
     const modelHosts = evalModelHosts(job.mode === "simulated" ? [judgeIdentity, job.model || config.DEFAULT_EVAL_MODEL] : [judgeIdentity]);
     installNetworkBoundary(modelHosts, job.mode === "recorded" && registration.id === "tv" && config.AZURE_COSMOS_ENDPOINT ? new URL(config.AZURE_COSMOS_ENDPOINT).hostname : undefined);
-    const [{ createLlmJudge, GRADER_VERSION }, { EvalRunner }, { calibrateJudge }] = await Promise.all([
-      import("./judge"), import("./runner"), import("./references"),
+    const [{ createLlmJudge, GRADER_VERSION }, { EvalRunner }, { calibrateJudge }, { checkModel }] = await Promise.all([
+      import("./judge"), import("./runner"), import("./references"), import("./modelConfiguration"),
     ]);
     const scenarios = await registration.scenarios();
     const judge = await createLlmJudge(judgeIdentity, scenarios.map(s => s.context));
@@ -72,7 +72,7 @@ export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<
               startedAt: new Date().toISOString(), status: "skipped", runIds: [] });
           }
         }
-        batch = await runner.simulated(adapter, controller.signal, { scheduledDay: job.scheduledDay, scenarioIds: job.scenarioIds, jobId: job.id });
+        batch = await runner.simulated(adapter, controller.signal, { scheduledDay: job.scheduledDay, scenarioIds: job.scenarioIds, jobId: job.id, checkModel });
       }
       job.batchId = batch.id;
       if (batch.status === "incomplete") throw new Error(batch.error || "Batch contains incomplete evals");
@@ -80,7 +80,7 @@ export async function runWorker(job: EvalJob, store = new EvalStore()): Promise<
     job.status = "completed";
   } catch (error) {
     job.status = "failed"; job.error = error instanceof Error ? error.message : String(error);
-    await store.alert({ id: randomUUID(), agentId: job.agentId || "tv", key: `${job.agentId || "tv"}:worker-failure`, batchId: job.batchId || job.id, kind: "incomplete", createdAt: new Date().toISOString(), message: job.error, runIds: [] });
+    await store.alertWorkerFailure(job, job.error, new Date().toISOString());
     throw error;
   } finally {
     try {

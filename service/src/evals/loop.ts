@@ -7,6 +7,7 @@ import type {
   ToolResultInput,
 } from "../agents/core/agentLoop";
 import type { EvalModelCall, Evidence, Usage } from "./types";
+import { modelConfigurationError } from "./modelConfiguration";
 import { reportedModelUsage, type TrialTelemetry } from "./telemetry";
 import { formatModelSettingsIdentity, resolveModelSettings, type ReasoningEffort } from "../modelSettings";
 
@@ -53,6 +54,7 @@ export async function runOfflineAgentLoop(options: OfflineLoopOptions): Promise<
   const telemetry = options.telemetry;
   let activeCall: EvalModelCall | undefined;
   let requestCalls: EvalModelCall[] = [];
+  let requestError: unknown;
   let steps = 0;
   let toolQueue: Promise<unknown> = Promise.resolve();
   if (options.executeToolsInSdk) for (const definition of tools as ToolDefinition[]) {
@@ -93,6 +95,7 @@ export async function runOfflineAgentLoop(options: OfflineLoopOptions): Promise<
         const call = telemetry.beginModel(modelIdentity);
         activeCall = call;
         requestCalls.push(call);
+        requestError = undefined;
         try {
           const result = await doGenerate();
           const inputTokens = result.usage.inputTokens.total, outputTokens = result.usage.outputTokens.total;
@@ -119,6 +122,7 @@ export async function runOfflineAgentLoop(options: OfflineLoopOptions): Promise<
           response.responseTimeMs = call.durationMs;
           return result;
         } catch (error) {
+          requestError = error;
           telemetry.endModel(call, error);
           throw error;
         }
@@ -174,7 +178,8 @@ export async function runOfflineAgentLoop(options: OfflineLoopOptions): Promise<
           usage: telemetry.usage(), steps, stoppedAtIterationLimit: false,
         };
       }
-      if (result.type === "error") throw new Error(result.error || "Model execution failed");
+      // The agent loop reduces failures to text; keep the provider error the runner needs to stop a batch.
+      if (result.type === "error") throw modelConfigurationError(requestError) ? requestError : new Error(result.error || "Model execution failed");
       if (steps >= options.maxIterations) {
         telemetry.stop("iteration_limit");
         return {

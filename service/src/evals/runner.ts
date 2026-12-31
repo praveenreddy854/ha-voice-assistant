@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AgentAdapter, Assessment, Attempt, EvalBatch, EvalRun, Judge, RecordedEvalAttempt, StepGroup } from "./types";
+import type { AgentAdapter, Assessment, Attempt, EvalBatch, EvalRun, Judge, ModelConfigurationError, RecordedEvalAttempt, StepGroup } from "./types";
 import type { EvalJob } from "./worker";
 import { EvalStore } from "./store";
 import { baselineFor, runVerdict } from "./analytics";
 import { RECORDED_IMPORT_VERSION } from "./types";
 import { EvalExecutionError, EvalGradingError } from "./telemetry";
+import { describeModelConfigurationError, modelConfigurationError } from "./modelConfiguration";
 
 export class EvalRunner {
   constructor(readonly store: EvalStore, readonly judge: Judge, readonly judgeModel: string, readonly graderVersion: string) {}
@@ -37,6 +38,7 @@ export class EvalRunner {
       } finally { run.gradingDurationMs = Math.max(0, performance.now() - gradingStarted); }
     } catch (error) {
       run.error = error instanceof Error ? error.message : String(error);
+      run.configurationError = modelConfigurationError(error);
       if (run.status === "grading_error" && error instanceof EvalGradingError) run.judgeUsage = error.usage;
       if (error instanceof EvalExecutionError) {
         if (error.assessment.agentId === batch.agentId && error.assessment.mode === batch.mode) retainAssessment(error.assessment);
@@ -52,7 +54,8 @@ export class EvalRunner {
     });
     return run;
   }
-  async simulated(adapter: AgentAdapter, signal: AbortSignal, options: { scheduledDay?: string; scenarioIds?: string[]; jobId?: string } = {}): Promise<EvalBatch> {
+  async simulated(adapter: AgentAdapter, signal: AbortSignal, options: { scheduledDay?: string; scenarioIds?: string[]; jobId?: string;
+    checkModel?: (model: string, signal: AbortSignal) => Promise<void> } = {}): Promise<EvalBatch> {
     const scheduledDay = options.scheduledDay;
     if (scheduledDay) {
       const existing = (await this.store.list<EvalBatch>("batches")).find(b => b.mode === "simulated" && (b.agentId || "tv") === adapter.id && b.scheduledDay === scheduledDay && b.attempt === "scheduled");
@@ -61,16 +64,30 @@ export class EvalRunner {
     const batch = this.newBatch(adapter.id, "simulated", scheduledDay);
     await this.saveNewBatch(batch, options.jobId);
     const prior = await this.store.list<EvalRun>("summaries");
+    const notRun: string[] = [];
+    const stopOn = (role: "judge" | "assessed", kind?: ModelConfigurationError) => {
+      if (kind) throw new Error(describeModelConfigurationError(role, role === "judge" ? this.judgeModel : adapter.model, kind));
+    };
     try {
       const scenarios = options.scenarioIds ? adapter.scenarios.filter(s => options.scenarioIds!.includes(s.id)) : adapter.scenarios;
       if (!scenarios.length || (options.scenarioIds && scenarios.length !== new Set(options.scenarioIds).size)) throw new Error("Unknown or empty scenario selection");
+      notRun.push(...scenarios.map(scenario => scenario.id));
+      if (options.checkModel) for (const [role, model] of [["judge", this.judgeModel], ["assessed", adapter.model]] as const) {
+        signal.throwIfAborted();
+        // Other failures may be transient, so the scenarios still run and report them.
+        try { await options.checkModel(model, signal); }
+        catch (error) { stopOn(role, modelConfigurationError(error)); }
+      }
       for (const scenario of scenarios) {
         signal.throwIfAborted();
+        notRun.shift();
         const run = await this.assess(batch, scheduledDay ? "scheduled" : "on_demand", adapter.version, () => adapter.execute(scenario, signal), signal, scenario);
+        let blocked = run;
         if (scheduledDay) {
           run.comparison = baselineFor(run, prior);
           if (run.comparison.signal) {
             const confirmation = await this.assess(batch, "confirmation", adapter.version, () => adapter.execute(scenario, signal), signal, scenario);
+            if (confirmation.configurationError) blocked = confirmation;
             const repeated = baselineFor(confirmation, prior).signal === run.comparison.signal;
             run.comparison.confirmation = runVerdict(confirmation) === "error" ? "incomplete" : repeated ? "confirmed" : "intermittent";
             if (repeated) await this.store.alert({ id: randomUUID(), agentId: adapter.id, key: `${adapter.id}:${scenario.id}:${run.comparison.signal}`, kind: run.comparison.signal,
@@ -81,8 +98,12 @@ export class EvalRunner {
           }
           await this.store.saveRun(run);
         }
+        stopOn(blocked.status === "grading_error" ? "judge" : "assessed", blocked.configurationError);
       }
-    } catch (error) { batch.error = error instanceof Error ? error.message : String(error); }
+    } catch (error) {
+      batch.error = error instanceof Error ? error.message : String(error);
+      if (notRun.length) batch.notRunScenarioIds = notRun;
+    }
     return this.finish(batch);
   }
   async recorded(agentId: string, inputs: Array<(() => Promise<Assessment>) | { sessionId: string; load: () => Promise<Assessment> }>,
@@ -121,7 +142,10 @@ export class EvalRunner {
     batch.finishedAt = new Date().toISOString(); await this.store.write("batches", batch);
     if (batch.status === "incomplete") await this.store.alert({ id: randomUUID(), agentId: batch.agentId, key: `${batch.agentId}:incomplete`, batchId: batch.id, createdAt: batch.finishedAt,
       kind: "incomplete", message: batch.error || "One or more eval runs could not finish execution or grading.", runIds: batch.runIds });
-    else await this.store.resolveAlert(`${batch.agentId}:incomplete`);
+    else {
+      await this.store.resolveAlert(`${batch.agentId}:incomplete`);
+      await this.store.resolveAlert(`${batch.agentId}:worker-failure`);
+    }
     return batch;
   }
 }

@@ -187,8 +187,8 @@ export class TrialTelemetry {
 }
 
 export class EvalExecutionError extends Error {
-  constructor(error: unknown, readonly assessment: Assessment) {
-    super(errorMessage(error));
+  constructor(readonly original: unknown, readonly assessment: Assessment) {
+    super(errorMessage(original));
     this.name = "EvalExecutionError";
   }
 }

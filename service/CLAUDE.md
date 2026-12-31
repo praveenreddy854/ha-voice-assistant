@@ -93,6 +93,8 @@ Agent telemetry is written to daily JSONL files in `service/logs/`:
 
 ## Required Environment Variables
 
+Non-secret values (region, Cosmos names, schedules) are in `settings.json` under `env`; put only secrets, account names and device identifiers in `.env`, which overrides it. Models are in `src/modelCatalog.ts`. Hosted telemetry and eval links are in `settings.json` too; see the root `AGENTS.md`.
+
 ```
 AZURE_OPENAI_API_KEY_EUS=
 AZURE_OPENAI_RESOURCE_NAME_EUS=
@@ -102,5 +104,4 @@ HOME_ASSISTANT_URL=
 HOME_ASSISTANT_TOKEN=
 HOME_ASSISTANT_DEVICES=            # comma-separated device prefixes
 AZURE_SPEECH_KEY=
-AZURE_SPEECH_REGION=
 ```

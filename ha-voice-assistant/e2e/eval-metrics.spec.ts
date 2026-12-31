@@ -166,6 +166,22 @@ test("failed trials keep partial traces and safely render errors on a narrow scr
   expect(unexpectedRequests).toEqual([]);
 });
 
+test("scenarios a stopped batch never attempted show as not run, including in a date range", async ({ page }) => {
+  const { errors } = await openPortal(page, {
+    runs: [],
+    batches: [{ id: "stopped", agentId: "tv", mode: "simulated", attempt: "scheduled", status: "incomplete",
+      startedAt: "2026-09-15T12:00:00Z", runIds: [], notRunScenarioIds: ["open-youtube", "open-netflix"], error: "Eval batch stopped: fixture cause" }],
+  }, { mode: "simulated", agentId: "tv" });
+  await page.locator("#results-from").fill("2026-09-15");
+  await page.locator("#batch-section > summary").click();
+  await expect(page.locator("#batches summary")).toContainText("0 attempts · 2 scenarios not run Eval batch stopped: fixture cause");
+  await page.locator("#batches summary").click();
+  await expect(page.locator("#batches")).toContainText("Not run (no pass or fail recorded): open-youtube, open-netflix");
+  await page.locator("#results-from").fill("2026-09-16");
+  await expect(page.locator("#batches")).not.toContainText("not run");
+  expect(errors).toEqual([]);
+});
+
 test("batch latency and token totals keep scheduled and confirmation attempts separate", async ({ page }) => {
   const measured = trial("scheduled-trial", "tv", { attempt: "scheduled" });
   const confirmation = trial("confirmation-trial", "tv", { attempt: "confirmation" });

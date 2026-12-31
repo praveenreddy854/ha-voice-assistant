@@ -166,8 +166,13 @@ export class EvalStore {
     }
     await this.write("jobs", failed);
     await updateRecordedDailyOutcome(this, failed);
-    await this.alert({ id: randomUUID(), agentId: failed.agentId || "tv", key: `${failed.agentId || "tv"}:worker-failure`, batchId: failed.batchId || failed.id, createdAt: failed.finishedAt!,
-      kind: "incomplete", message: reason, runIds: [] });
+    await this.alertWorkerFailure(failed, reason, failed.finishedAt!);
+  }
+  async alertWorkerFailure(job: EvalJob, message: string, createdAt: string): Promise<void> {
+    const agentId = job.agentId || "tv";
+    // An incomplete batch already reports this incident under its own key.
+    if ((await this.list<EvalAlert>("alerts")).some(alert => alert.key === `${agentId}:incomplete` && alert.batchId === job.batchId)) return;
+    await this.alert({ id: randomUUID(), agentId, key: `${agentId}:worker-failure`, batchId: job.batchId || job.id, createdAt, kind: "incomplete", message, runIds: [] });
   }
   async recoverInterruptedJobs(): Promise<void> {
     if (await this.workerIsActive()) return;

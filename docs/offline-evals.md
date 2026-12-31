@@ -103,6 +103,14 @@ Implemented in the backend-served eval dashboard and telemetry viewer. Session d
 
 The backend supervisor launches a separate worker process for eval execution. It checks both schedules and, from 3:00 a.m., runs each registered agent's simulated suite sequentially, starting the next available agent on a subsequent scheduler tick. It persists jobs and batches and prevents duplicate scheduled attempts for the same agent, mode and local day. A recorded batch or failed TV startup does not suppress the other simulated suites. There is still only one active worker and no persistent queue of additional jobs.
 
+### Broken model configuration
+
+Before a simulated batch, the worker sends one minimal request to the judge and one to the assessed model, using the settings the batch will use. A missing deployment, rejected credentials or an unsupported API stops the batch before any scenario runs. The same error during a scenario, its grading or its confirmation attempt stops the remaining scenarios.
+
+The batch is saved as `incomplete` with one error naming the affected model role and deployment. It omits provider text, which can contain hostnames or credentials. `notRunScenarioIds` lists scenarios that were never attempted. They have no run, so they are not passes, failures or eval errors and cannot affect baselines. The dashboard shows them as not run. The batch still claims its scheduled day, so fix the configuration and run the suite on demand to get results that day.
+
+Timeouts, connection resets, throttling, server errors and any response not recognized as a configuration error do not stop the batch, whether they occur in the check or in a scenario. Check requests are not counted in batch token usage. Recorded evaluations and paired model comparisons do not run the check.
+
 ## Agreed missed-run handling
 
 ### Simulated evals
@@ -164,7 +172,7 @@ Every new TV, ScheduledTask, and Realtime simulated assessment retains versioned
 
 Token totals sum provider-reported input/output/total usage, not estimates from message length. Cache-read tokens are a subset of input; reasoning tokens are a subset of output. They are displayed only when explicitly reported, not when the SDK defaults absent detail counters to zero. `usageReportedResponses` shows how many returned responses have all three primary counts. If any contributing response or request lacks a count, that aggregate field remains unavailable; the known per-response counts remain inspectable. Actual reported zeroes remain zero. An unreported retry is not assumed to be free.
 
-Assessed-agent usage and offline-judge usage stay separate. Invalid judge JSON or a rejected grading schema retains available judge usage without claiming a completed grade. Deployment pricing is not configured, so monetary cost remains unavailable rather than zero or an inferred price. No new spending cap or extra model calls are introduced.
+Assessed-agent usage and offline-judge usage stay separate. Invalid judge JSON or a rejected grading schema retains available judge usage without claiming a completed grade. Deployment pricing is not configured, so monetary cost remains unavailable rather than zero or an inferred price. No new spending cap is introduced.
 
 Handled execution errors, cancellations, and timeouts retain the partial assessment and trace; they remain `execution_error` and are not sent to the judge. Grading failures preserve the completed agent assessment and remain `grading_error`. Late Realtime tool results cannot overwrite the saved interrupted trace. A hard worker kill or power loss before an assessment is saved can still leave no per-trial trace; interruption recovery must not invent those measurements.
 
@@ -500,6 +508,11 @@ Resolved alerts remain in history; a later recurrence creates a new alert.
 Job records retain individual worker attempts, including failures before any
 scenario produces a run summary. Inspect these jobs when a suite has no recent
 results; passing suites do not establish coverage for a failed worker.
+
+An incomplete batch raises only `<agent>:incomplete`. `<agent>:worker-failure`
+covers failures without a batch alert, such as a crash before the batch starts.
+The agent's next completed batch, scheduled or on demand, resolves both. Judge
+calibration resolves neither because it does not run a batch.
 
 
 ### Storage outage diagnostics

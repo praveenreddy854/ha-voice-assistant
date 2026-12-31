@@ -178,6 +178,8 @@ export interface AgentAdapter {
   promptVersion: string;
   execute(scenario: Scenario, signal: AbortSignal): Promise<Assessment>;
 }
+/** Provider errors that no later request in the same batch can avoid. */
+export type ModelConfigurationError = "missing_deployment" | "rejected_credentials" | "unsupported_api";
 export interface EvalRun {
   id: string;
   batchId: string;
@@ -196,6 +198,7 @@ export interface EvalRun {
   gradedAt: string;
   status: "completed" | "execution_error" | "grading_error";
   error?: string;
+  configurationError?: ModelConfigurationError;
   durationMs?: number;
   gradingDurationMs?: number;
   evaluationDurationMs?: number;
@@ -217,6 +220,8 @@ export interface EvalBatch {
   finishedAt?: string;
   status: "running" | "completed" | "incomplete" | "skipped";
   runIds: string[];
+  /** Selected scenarios that a stopped simulated batch never attempted; they have no run or verdict. */
+  notRunScenarioIds?: string[];
   error?: string;
 }
 export interface EvalAlert {
