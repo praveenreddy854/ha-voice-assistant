@@ -404,6 +404,7 @@ Located in `src/prompts/`:
 | `/api/agent/list` | GET | List registered Specialist agent types |
 | `/api/integrations/alexa` | POST | Signature-verified Alexa skill endpoint; mounted only when `ALEXA_SKILL_ID` is set |
 | `/api/integrations/apple-shortcuts/sessions*` | Various | LAN-only, unauthenticated Text Assistant session lifecycle |
+| `/api/integrations/google-home*` | Various | Google Home OAuth and fulfillment; mounted only when configured (see `docs/google-home.md`) |
 | `/api/teaching/*` | Various | Teaching mode endpoints |
 | `/api/scheduled-tasks/*` | Various | ScheduledTask read/cancel endpoints |
 

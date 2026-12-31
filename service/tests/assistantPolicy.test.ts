@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { HassState } from "../src/types/ha";
 import {
   classifyConfirmationAnswer,
   confirmationRequest,
@@ -52,7 +53,6 @@ test("resolved actions are judged by what they run, not by their wording", () =>
   assert.equal(confirmationRequest([reviewHAAction({ url_path: "lock/lock", entity_id: "lock.side" })]), undefined);
 });
 
-
 test("confirmation describes the full ordered action plan", () => {
   const lights = Array.from({ length: 6 }, (_, i) =>
     reviewHAAction({ url_path: "light/turn_off", entity_id: `light.room_${i}` }));
@@ -63,4 +63,57 @@ test("confirmation describes the full ordered action plan", () => {
   assert.match(confirmation!.summary, /turn off "light.room_5"/);
   assert.notEqual(confirmation!.key, confirmationRequest([...actions].reverse())!.key);
   assert.notEqual(confirmation!.key, confirmationRequest(actions.slice(1))!.key);
+});
+
+
+test("entry opener suffixes require confirmation for direct actions and scene members", () => {
+  const scene: HassState = {
+    entity_id: "scene.arrival",
+    state: "unknown",
+    attributes: { entity_id: ["switch.relay_1"] },
+  };
+  for (const friendly_name of ["Garage Door Opener 2", "Garage Door Opener Switch", "Garage-Door Opener Switch #2"]) {
+    const relay = { entity_id: "switch.relay_1", state: "off", attributes: { friendly_name } };
+    const states = new Map([[relay.entity_id, relay]]);
+    assert.equal(reviewHAAction({ url_path: "switch/turn_on", entity_id: relay.entity_id }, relay).needsConfirmation, true);
+    assert.equal(reviewHAAction({ url_path: "scene/turn_on", entity_id: scene.entity_id }, scene, states).needsConfirmation, true);
+  }
+  assert.equal(reviewHAAction({ url_path: "switch/turn_on", entity_id: "switch.garage_door_opener_switch_2" }).needsConfirmation, true);
+  const lightRelay = { entity_id: "switch.relay_1", state: "off", attributes: { friendly_name: "Front Door Light" } };
+  assert.equal(reviewHAAction({ url_path: "switch/turn_on", entity_id: lightRelay.entity_id }, lightRelay).needsConfirmation, false);
+  assert.equal(reviewHAAction({
+    url_path: "scene/turn_on", entity_id: scene.entity_id,
+  }, scene, new Map([[lightRelay.entity_id, lightRelay]])).needsConfirmation, false);
+});
+
+test("confirmation keys canonicalize nested object properties and preserve array order", () => {
+  const script = reviewHAAction({ url_path: "script/turn_on", entity_id: "script.test" });
+  const light = (service_data: Record<string, unknown>) =>
+    reviewHAAction({ url_path: "light/turn_on", entity_id: "light.den", service_data });
+  const requestKey = (service_data: Record<string, unknown>) => confirmationRequest([script, light(service_data)])!.key;
+  const original = requestKey({ brightness: 128, nested: { transition: 2, order: [{ a: 1, b: 2 }, 3] } });
+  assert.equal(original, requestKey({ nested: { order: [{ b: 2, a: 1 }, 3], transition: 2 }, brightness: 128 }));
+  assert.notEqual(original, requestKey({ nested: { order: [3, { b: 2, a: 1 }], transition: 2 }, brightness: 128 }));
+  assert.notEqual(original, requestKey({ nested: { order: [{ b: 2, a: 1 }, 3], transition: 2 }, brightness: 20 }));
+});
+
+test("confirmation discloses cover position and temperature without including alarm codes", () => {
+  const garage = {
+    entity_id: "cover.entrance", state: "closed", attributes: { device_class: "garage", friendly_name: "Garage" },
+  };
+  const move = (position: number) =>
+    reviewHAAction({ url_path: "cover/set_cover_position", entity_id: garage.entity_id, service_data: { position } }, garage);
+  const thermostat = reviewHAAction({
+    url_path: "climate/set_temperature", entity_id: "climate.hall", service_data: { temperature: 19 },
+  });
+  const alarm = reviewHAAction({
+    url_path: "alarm_control_panel/alarm_disarm", entity_id: "alarm_control_panel.example", service_data: { code: "4321" },
+  });
+  const partial = confirmationRequest([move(10), thermostat, alarm])!;
+  const full = confirmationRequest([move(100), thermostat, alarm])!;
+  assert.match(partial.summary, /set "Garage" to 10% open/);
+  assert.match(full.summary, /set "Garage" to 100% open/);
+  assert.match(full.summary, /temperature of "climate.hall" to 19 degrees/);
+  assert.doesNotMatch(full.summary, /4321/);
+  assert.notEqual(partial.key, full.key);
 });

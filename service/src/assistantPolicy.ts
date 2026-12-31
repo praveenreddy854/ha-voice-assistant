@@ -51,12 +51,12 @@ const ROUTINE_MEMBER = /^(?:light|media_player|fan|climate|humidifier)\.|^switch
 // These services run configuration whose effects the service cannot see.
 const OPAQUE_SERVICES = new Set(["script", "scene", "shell_command", "rest_command", "python_script", "mqtt"]);
 const WINDOW_COVERING = /\b(?:blinds?|curtains?|shades?|shutters?|awnings?|drapes?)\b/;
-const OPENER_NAME = /\b(?:garage|door|gate|door lock)(?: (?:opener|relay|release))?$/;
+const OPENER_NAME = /\b(?:garage|door|gate|door lock)(?: (?:opener|relay|release))?(?: (?:switch|#?[0-9]+))*$/;
 
 function isEntryOpener(entityId: string, state?: HassState): boolean {
   const objectId = entityId.split(".")[1] ?? "";
-  return [objectId.replace(/_/g, " "), state?.attributes.friendly_name ?? ""]
-    .some((name) => OPENER_NAME.test(name.trim().toLowerCase()));
+  return [objectId, state?.attributes.friendly_name ?? ""]
+    .some((name) => OPENER_NAME.test(name.toLowerCase().replace(/[_\s-]+/g, " ").trim()));
 }
 
 function isProtectedHAAction(
@@ -108,6 +108,29 @@ function isProtectedHAAction(
   }
 }
 
+function canonicalServiceData(data: HassServiceCommand["service_data"]): string {
+  return JSON.stringify(data ?? {}, (_key, value: unknown) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+    const fields = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(fields).sort().map((key) => [key, fields[key]]));
+  });
+}
+
+function describeHAAction(command: HassServiceCommand, name: string): string {
+  const domain = command.entity_id.split(".")[0];
+  if (domain === "script") return `run the script "${name}"`;
+  if (domain === "scene") return `activate the scene "${name}"`;
+  const { position, temperature } = command.service_data ?? {};
+  if (command.url_path === "cover/set_cover_position" && Number.isFinite(position)) {
+    return `set "${name}" to ${position}% open`;
+  }
+  if (command.url_path === "climate/set_temperature" && Number.isFinite(temperature)) {
+    return `set the temperature of "${name}" to ${temperature} degrees`;
+  }
+  const verb = command.url_path.split("/")[1].replace(/_/g, " ");
+  return `${verb} "${name}"`;
+}
+
 /**
  * Review a resolved Home Assistant call. Unlike needsActionConfirmation, this
  * sees what will run, so harmless wording such as "good night" cannot hide it.
@@ -118,13 +141,9 @@ export function reviewHAAction(
   states?: ReadonlyMap<string, HassState>
 ): HAActionReview {
   const name = state?.attributes.friendly_name || command.entity_id;
-  const domain = command.entity_id.split(".")[0];
-  const verb = domain === "script" ? "run the script"
-    : domain === "scene" ? "activate the scene"
-    : command.url_path.split("/")[1].replace(/_/g, " ");
   return {
-    key: `${command.url_path} ${command.entity_id} ${JSON.stringify(command.service_data ?? {})}`,
-    description: `${verb} "${name}"`,
+    key: `${command.url_path} ${command.entity_id} ${canonicalServiceData(command.service_data)}`,
+    description: describeHAAction(command, name),
     needsConfirmation: isProtectedHAAction(command, state, states),
   };
 }

@@ -62,6 +62,8 @@ import { startProactiveReminders } from "./proactiveReminders";
 import { startMemoryConsolidation } from "./memory";
 import { createAlexaRouter } from "./alexaRouter";
 import { createAppleShortcutRouter } from "./appleShortcutRouter";
+import { loadGoogleHomeConfig } from "./googleHome/config";
+import { createGoogleHomeRouter } from "./googleHome/router";
 import { TextAssistantSessionManager } from "./textAssistantSessions";
 import { safeErrorDetails } from "./logSanitizer";
 // Teaching mode imports - for recording manual steps and fine-tuning data
@@ -112,6 +114,11 @@ if (ALEXA_SKILL_ID) {
       sessions: new TextAssistantSessionManager(),
     })
   );
+}
+
+const googleHomeConfig = loadGoogleHomeConfig();
+if (googleHomeConfig) {
+  app.use("/api/integrations/google-home", createGoogleHomeRouter(googleHomeConfig));
 }
 
 // Ensure data directory exists
