@@ -73,8 +73,9 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
     peers.some(peer => sameObjectiveAndVerdict(step, peer));
 
   const cited = (steps: StepGrade[]) => steps.filter(step => step.evidenceIds.length);
-  const citedObjective = (step: StepGrade) =>
-    JSON.stringify([step.objective, [...new Set(step.evidenceIds)].sort()]);
+  const citationSet = (step: StepGrade) => [...new Set(step.evidenceIds)].sort();
+  const citedObjective = (step: StepGrade) => JSON.stringify([step.objective, citationSet(step)]);
+  const exactStep = (step: StepGrade) => JSON.stringify([step.objective, citationSet(step), step.verdict]);
   // Overlapping citation sets can obscure a contradiction on the same complete set.
   if (sharedStepVerdictsConflict(cited(a), cited(b), citedObjective, exactCitationVerdicts)) return true;
 
@@ -91,8 +92,6 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
       ...right.filter(step => !hasObjectiveMatch(step, left)),
     ];
     if (new Set(unpaired.map(step => step.verdict)).size > 1) return true;
-    left.filter(step => agreesWith(step, right)).forEach(step => matched.add(step));
-    right.filter(step => agreesWith(step, left)).forEach(step => matched.add(step));
   }
 
   for (const objective of new Set(a.map(objectiveOf))) {
@@ -110,10 +109,23 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
 
   const unmatched = (steps: StepGrade[]) => steps.filter(step => !matched.has(step) && step.verdict !== "pass");
   const left = unmatched(a), right = unmatched(b);
-  if ([...left, ...right].some(step => step.evidenceIds.length > 0)) return true;
+  const hasUnmatchedCitation = (steps: StepGrade[], original: StepGrade[], peers: StepGrade[]) => {
+    const exactSteps = new Set(cited(original).map(exactStep));
+    return cited(steps).some(step => {
+      const agreeing = peers.filter(peer => peer.verdict === step.verdict &&
+        peer.evidenceIds.some(id => step.evidenceIds.includes(id)));
+      // An exact match can also cover a split or merge when its evidence supports both.
+      // A broad shared citation alone cannot reuse that match to cover an omitted step.
+      return !agreeing.some(peer => !exactSteps.has(exactStep(peer))) &&
+        !step.evidenceIds.every(id => agreeing.some(peer => peer.evidenceIds.includes(id)));
+    });
+  };
+  if (hasUnmatchedCitation(left, a, b) || hasUnmatchedCitation(right, b, a)) return true;
+
   // Give each uncited occurrence at most one partner with the same objective and verdict.
-  const remainingRight = [...right];
-  const remainingLeft = left.filter(step => {
+  const remainingRight = right.filter(step => !step.evidenceIds.length);
+  const uncitedLeft = left.filter(step => !step.evidenceIds.length);
+  const remainingLeft = uncitedLeft.filter(step => {
     const match = remainingRight.findIndex(peer => sameObjectiveAndVerdict(step, peer));
     if (match === -1) return true;
     remainingRight.splice(match, 1);
