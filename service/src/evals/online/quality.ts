@@ -75,7 +75,7 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
   const cited = (steps: StepGrade[]) => steps.filter(step => step.evidenceIds.length);
   const citationSet = (step: StepGrade) => [...new Set(step.evidenceIds)].sort();
   const citedObjective = (step: StepGrade) => JSON.stringify([step.objective, citationSet(step)]);
-  const exactStep = (step: StepGrade) => JSON.stringify([step.objective, citationSet(step), step.verdict]);
+  const citedVerdict = (step: StepGrade) => JSON.stringify([citationSet(step), step.verdict]);
   // Overlapping citation sets can obscure a contradiction on the same complete set.
   if (sharedStepVerdictsConflict(cited(a), cited(b), citedObjective, exactCitationVerdicts)) return true;
 
@@ -107,20 +107,29 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
     }
   }
 
+  const matchExactCitations = (steps: StepGrade[], peers: StepGrade[]) => {
+    const peerVerdicts = new Set(cited(peers).map(citedVerdict));
+    for (const step of cited(steps)) {
+      if (peerVerdicts.has(citedVerdict(step))) matched.add(step);
+    }
+  };
+  matchExactCitations(a, b);
+  matchExactCitations(b, a);
+
   const unmatched = (steps: StepGrade[]) => steps.filter(step => !matched.has(step) && step.verdict !== "pass");
   const left = unmatched(a), right = unmatched(b);
-  const hasUnmatchedCitation = (steps: StepGrade[], original: StepGrade[], peers: StepGrade[]) => {
-    const exactSteps = new Set(cited(original).map(exactStep));
-    return cited(steps).some(step => {
-      const agreeing = peers.filter(peer => peer.verdict === step.verdict &&
-        peer.evidenceIds.some(id => step.evidenceIds.includes(id)));
-      // An exact match can also cover a split or merge when its evidence supports both.
-      // A broad shared citation alone cannot reuse that match to cover an omitted step.
-      return !agreeing.some(peer => !exactSteps.has(exactStep(peer))) &&
-        !step.evidenceIds.every(id => agreeing.some(peer => peer.evidenceIds.includes(id)));
-    });
-  };
-  if (hasUnmatchedCitation(left, a, b) || hasUnmatchedCitation(right, b, a)) return true;
+  const citationMatches = (step: StepGrade, peers: StepGrade[]) =>
+    peers.filter(peer => peer.verdict === step.verdict && peer.evidenceIds.some(id => step.evidenceIds.includes(id)));
+  const hasUnmatchedCitation = (steps: StepGrade[], peers: StepGrade[]) => cited(steps).some(step => {
+    const agreeing = citationMatches(step, peers);
+    // A split or merge can reuse peers when together they cover all of this step's evidence.
+    if (step.evidenceIds.every(id => agreeing.some(peer => peer.evidenceIds.includes(id)))) return false;
+
+    // Partial evidence is enough for an unambiguous pair of remaining steps.
+    const available = agreeing.filter(peer => !matched.has(peer));
+    return available.length !== 1 || citationMatches(available[0], steps).length !== 1;
+  });
+  if (hasUnmatchedCitation(left, b) || hasUnmatchedCitation(right, a)) return true;
 
   // Give each uncited occurrence at most one partner with the same objective and verdict.
   const remainingRight = right.filter(step => !step.evidenceIds.length);
