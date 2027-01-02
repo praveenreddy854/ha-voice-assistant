@@ -16,6 +16,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { addEvent, addLLMStep, completeTrace, createTrace, getActiveSessionId, trackToolResult, withTraceSession } from "./tracing/agentTraceStore";
 import { getRequestContext } from "./requestContext";
 import { safeErrorDetails } from "./logSanitizer";
+import { reviewHAAction, type HAAuthorizer } from "./assistantPolicy";
 
 function retainHAEvidence(callback: () => void): void {
   try { callback(); } catch { console.error("[HA telemetry] Evidence capture failed"); }
@@ -90,6 +91,12 @@ const MEDIA_TRANSPORT_SERVICES: Record<string, string> = {
 export interface HAExecutionOptions {
   abortSignal?: AbortSignal;
   pauseGate?: AgentPauseGate;
+  /** Reviews the complete resolved plan before any device request is sent. */
+  authorize?: HAAuthorizer;
+  /** Attempt independent steps after one fails. Plans with waits still stop. */
+  continueOnFailure?: boolean;
+  /** A validated scene or script to execute before the translated routine actions. */
+  beforePlan?: HassServiceCommand;
 }
 
 async function waitForRunPermission(
@@ -205,6 +212,14 @@ function validateHAPlan(body: HassTranslationResponse, deviceStates: Record<stri
       continue;
     }
     if (!/^[a-z][a-z0-9_]*\/[a-z][a-z0-9_]*$/.test(urlPath)) throw new Error("Invalid Home Assistant service path.");
+    const [domain, service] = urlPath.split("/");
+    if (domain === "script" && (
+      !command.entity_id.startsWith("script.") ||
+      service === "reload" ||
+      (!["turn_on", "turn_off", "toggle"].includes(service) && command.entity_id !== `script.${service}`)
+    )) {
+      throw new Error("The script service must match its script entity and act only on that script.");
+    }
     const requiredPowerFeature = MEDIA_PLAYER_POWER_FEATURES[urlPath];
     const supportedFeatures = state.attributes.supported_features;
     if (command.entity_id.startsWith("media_player.") && requiredPowerFeature &&
@@ -449,9 +464,13 @@ async function executeHACommandInternal(
       return { success: false, message, data: generatedHaBody };
     }
     const {
-      body: haBody,
+      body: normalizedBody,
       normalizedCount: mediaTransportNormalizedCount,
     } = normalizeMediaTransportCommands(generatedHaBody);
+
+    const haBody = options?.beforePlan
+      ? [options.beforePlan, ...(Array.isArray(normalizedBody) ? normalizedBody : [normalizedBody])]
+      : normalizedBody;
 
     span.setAttribute("ha.command.generated_body", JSON.stringify(generatedHaBody));
     span.setAttribute("ha.command.final_body", JSON.stringify(haBody));
@@ -464,6 +483,13 @@ async function executeHACommandInternal(
       generated: generatedHaBody, plan: haBody, memoryIds: memories.map(item => item.id),
     }));
     
+    const refusal = await authorizeHAPlan(haBody, options);
+    if (refusal) {
+      span.setAttribute("ha.command.success", false);
+      span.setAttribute("ha.command.result_message", refusal);
+      return { success: false, message: refusal };
+    }
+
     // Handle array of commands (multi-step operations)
     if (Array.isArray(haBody)) {
       const result = await executeMultipleHACommands(haBody, command, options);
@@ -493,6 +519,19 @@ async function executeHACommandInternal(
   } finally {
     span.end();
   }
+}
+
+async function authorizeHAPlan(
+  body: HassServiceCommandBody,
+  options?: HAExecutionOptions
+): Promise<string | undefined> {
+  if (!options?.authorize) return undefined;
+  const writes = (Array.isArray(body) ? body : [body])
+    .map((command) => ({ ...command, url_path: normalizeHAUrlPath(command.url_path) }))
+    .filter((command) => command.url_path !== INTERNAL_WAIT_URL_PATH && !command.url_path.startsWith("states/"));
+  if (writes.length === 0) return undefined;
+  const states = new Map((await fetchAllStates(options)).map((state) => [state.entity_id, state]));
+  return options.authorize(writes.map((command) => reviewHAAction(command, states.get(command.entity_id), states)));
 }
 
 /**
@@ -763,6 +802,11 @@ async function executeMultipleHACommands(
   console.log(`Executing ${commands.length} HA commands in sequence for: ${originalCommand}`);
   
   const results: any[] = [];
+  const isWait = (command: HassServiceCommand) =>
+    normalizeHAUrlPath(command.url_path || "") === INTERNAL_WAIT_URL_PATH;
+  // A wait means later steps depend on earlier ones.
+  const keepGoing = options?.continueOnFailure === true && !commands.some(isWait);
+  const failures: string[] = [];
   
   for (let i = 0; i < commands.length; i++) {
     await waitForRunPermission(options);
@@ -784,7 +828,9 @@ async function executeMultipleHACommands(
     }
     results.push(result.data);
     
-    if (!result.success) {
+    if (!result.success && keepGoing) {
+      failures.push(`${cmd.url_path} ${cmd.entity_id}: ${result.message}`);
+    } else if (!result.success) {
       const skipped = commands.length - i - 1;
       return {
         success: false,
@@ -799,9 +845,14 @@ async function executeMultipleHACommands(
     }
   }
   
-  const requestCount = commands.filter(command =>
-    normalizeHAUrlPath(command.url_path || "") !== INTERNAL_WAIT_URL_PATH
-  ).length;
+  const requestCount = commands.filter(command => !isWait(command)).length;
+  if (failures.length > 0) {
+    return {
+      success: false,
+      message: `Home Assistant accepted ${requestCount - failures.length} of ${requestCount} requests; their device effects have not been verified. Failed: ${failures.join("; ")}`,
+      data: results,
+    };
+  }
   return {
     success: true,
     message: `Home Assistant accepted ${requestCount} requests; device effects have not been verified.`,

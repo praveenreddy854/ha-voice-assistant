@@ -30,9 +30,9 @@ test("shared production voice prompt and tool schemas match the GPT Live migrati
   const tools = source.slice(source.indexOf("export const REALTIME_TOOLS ="), source.indexOf("\n\nexport function buildRealtimeInstructions")).replace(/^export /, "").trim();
   const prompt = source.slice(source.indexOf("const REALTIME_INSTRUCTIONS ="), source.indexOf("\n  return REALTIME_INSTRUCTIONS;")).trim();
   const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-  assert.equal(hash(tools), "012b2525f8bb65da4df830ef23a74da88b217d3108a9067d8a2a9bbe49c6f09d");
-  assert.equal(hash(prompt), "1c8567681fad58e28ade8d076d228692cc8334ecab01f7968fbbf3e5e0810a73");
-  assert.equal(REALTIME_TOOLS.length, 11);
+  assert.equal(hash(tools), "8d5b903ef77a329b963fe6571770a3cf2b03213e2ac63973637dd7c2707f4130");
+  assert.equal(hash(prompt), "a3648ab3eec37ab368ecf4eb93ddac5c54b5c82ed3b80344484a3c7bb2b025c5");
+  assert.equal(REALTIME_TOOLS.length, 12);
   assert.doesNotMatch(buildRealtimeInstructions(), /Known smart-home devices|user's address/);
   assert.match(buildRealtimeInstructions({ devices: ["fixture-device"], address: "Seattle" }), /Known smart-home devices fixture-device\./);
   assert.match(buildRealtimeInstructions({ address: "Seattle" }), /The user's address is: Seattle\./);
@@ -50,7 +50,7 @@ test("shared production voice prompt and tool schemas match the GPT Live migrati
 });
 
 function happyTurn(goal: RealtimeGoal, text: string): Array<Frame[]> {
-  if (goal.kind === "delegate") return [[call({ home_assistant: "execute_home_assistant_command", scheduled_task: "run_scheduled_task_agent", tv: "start_tv_agent" }[goal.domain],
+  if (goal.kind === "delegate") return [[call({ home_assistant: "execute_home_assistant_command", scheduled_task: "run_scheduled_task_agent", scene_routine: "run_scene_routine_agent", tv: "start_tv_agent" }[goal.domain],
     { [goal.domain === "home_assistant" ? "command" : "prompt"]: text, ...(goal.confirmed ? { confirmed: true } : {}) })], [message("On it")]];
   if (goal.kind === "confirm") return [[call("await_user_followup", {})], [message(`Please confirm: should I ${text.toLowerCase().replace(/\.$/, "")}?`)]];
   if (goal.kind === "clarify") return [[call("await_user_followup", {})], [message("Which device do you mean?")]];
@@ -69,13 +69,13 @@ test("default factory uses production reasoning with legacy realtime configurati
   delete process.env.AI_MODEL_REALTIME;
   const adapter = await createRealtimeAdapter();
   assert.equal(adapter.model, formatModelSettingsIdentity(MODEL_CATALOG.advanced));
-  assert.equal(adapter.version, "realtime-reasoning-simulator-15");
+  assert.equal(adapter.version, "realtime-reasoning-simulator-16");
   assert.equal((await createRealtimeAdapter("candidate-reasoning-model")).model, "candidate-reasoning-model");
   assert.throws(() => createRealtimeAdapterWithLoop("", () => assert.fail("must not create loop")), /AI_MODEL_ADVANCED/);
 });
 
-test("all fourteen stateful fixtures use serialized AI SDK requests with isolated effects and completed-turn history", async t => {
-  assert.equal(realtimeScenarios.length, 14);
+test("all fifteen stateful fixtures use serialized AI SDK requests with isolated effects and completed-turn history", async t => {
+  assert.equal(realtimeScenarios.length, 15);
   for (const fixture of realtimeScenarios) await t.test(fixture.id, async subtest => {
     const script = fixture.initial.turns.flatMap(turn => happyTurn(turn.goal, turn.text));
     let requests = 0;

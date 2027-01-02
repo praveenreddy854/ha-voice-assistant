@@ -96,6 +96,19 @@ validation, bounded waits, and evidence semantics.
 
 Handles ScheduledTask creation, listing, querying, update, cancellation, and server-side action-effect firing.
 
+### SceneRoutineAgent (`src/agents/scene-routine/`)
+
+Lists and activates scenes and scripts that Home Assistant currently returns, and
+runs multi-device routines through the existing HA command executor. A phrase
+such as "good night" uses a matching scene or script; otherwise its actions must
+come from the request or Persistent agent memory. There is no routine store.
+
+Voice and text supply an authorizer that reviews resolved HA calls
+(`reviewHAAction` in `assistantPolicy.ts`) before anything is sent. Scripts
+always need confirmation. Scenes need it unless Home Assistant exposes members
+that are all routine devices. The same review covers direct HA commands. Results
+come from HA responses: acceptance is reported, never confirmed device state.
+
 ### Persistent Agent Memory (`src/memory.ts`)
 
 Stores long-lived, scoped user preferences and facts in Cosmos DB. Realtime and Specialist agent runs receive compact memory context before answering, and all agents can retrieve, save, update, or delete memory. Memory partition keys are derived from the strongest resolved scope, such as device entity, device name, room, domain, app, person, or global. Background consolidation extracts only high-confidence durable preferences from recent interactions; raw device state, tool traces, and failed runs are not treated as memory.
@@ -375,6 +388,7 @@ Located in `src/prompts/`:
 |------|---------|
 | `HOMEASSISTANT.md` | HA command generation prompt |
 | `SCHEDULEDTASK.md` | ScheduledTaskAgent instructions |
+| `SCENEROUTINE.md` | SceneRoutineAgent instructions |
 | `TVAGENT.md` | TV Agent system instructions |
 
 ---
@@ -387,10 +401,10 @@ Located in `src/prompts/`:
 |----------|--------|-------------|
 | `/` | GET | Operations home with links to evals, telemetry, and performance dashboards |
 | `/api/realtime-chat` | WS | Realtime Voice Agent audio/tool proxy |
-| `/api/integrations/apple-shortcuts/sessions*` | Various | LAN-only, unauthenticated Text Assistant session lifecycle |
+| `/api/agent/list` | GET | List registered Specialist agent types |
 | `/api/integrations/alexa` | POST | Signature-verified Alexa skill endpoint; mounted only when `ALEXA_SKILL_ID` is set |
+| `/api/integrations/apple-shortcuts/sessions*` | Various | LAN-only, unauthenticated Text Assistant session lifecycle |
 | `/api/integrations/google-home*` | Various | Google Home OAuth and fulfillment; mounted only when configured (see `docs/google-home.md`) |
-| `/api/agent/run` | POST | Run registered Specialist agents |
 | `/api/teaching/*` | Various | Teaching mode endpoints |
 | `/api/scheduled-tasks/*` | Various | ScheduledTask read/cancel endpoints |
 
