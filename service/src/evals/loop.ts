@@ -180,16 +180,10 @@ export async function runOfflineAgentLoop(options: OfflineLoopOptions): Promise<
       }
       // The agent loop reduces failures to text; keep the provider error the runner needs to stop a batch.
       if (result.type === "error") throw modelConfigurationError(requestError) ? requestError : new Error(result.error || "Model execution failed");
-      if (steps >= options.maxIterations) {
-        telemetry.stop("iteration_limit");
-        return {
-          finalResponse: "[Agent iteration limit reached without completion]",
-          usage: telemetry.usage(), steps, stoppedAtIterationLimit: true,
-        };
-      }
       if (!options.executeToolsInSdk) validateBatch(result.toolCalls || []);
       const outputs: ToolResultInput[] = [];
       for (const [index, call] of (result.toolCalls || []).entries()) {
+        options.signal.throwIfAborted();
         const name = call.function.name, trace = telemetry.findTool(activeCall!, call.id);
         let args: Record<string, unknown>;
         try {
@@ -213,6 +207,16 @@ export async function runOfflineAgentLoop(options: OfflineLoopOptions): Promise<
           value = await telemetry.executeTool(trace, () => options.executeTool(name, args), output => output.result);
         }
         outputs.push({ toolName: name, toolCallId: call.id, ...value });
+      }
+      options.signal.throwIfAborted();
+      // The budget bounds model responses. Production executes tools from the
+      // final allowed response too; retain those effects without another call.
+      if (steps >= options.maxIterations) {
+        telemetry.stop("iteration_limit");
+        return {
+          finalResponse: "[Agent iteration limit reached without completion]",
+          usage: telemetry.usage(), steps, stoppedAtIterationLimit: true,
+        };
       }
       result = await requestModel(() => loop.submitToolResults(session.id, outputs, options.signal));
     }

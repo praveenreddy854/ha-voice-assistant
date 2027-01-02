@@ -28,7 +28,7 @@ export async function createTvAdapter(modelOverride?: string): Promise<AgentAdap
   const model = modelSettingsIdentity(modelOverride || DEFAULT_EVAL_MODEL);
   if (!model) throw new Error("Configure AI_MODEL_ADVANCED before running evals");
   const promptVersion = digest({ systemPrompt, skills, tools: tools.map(t => ({ name: t.function.name, description: t.function.description, schema: t.function.inputSchema?.toJSONSchema() })) });
-  return { id: "tv", version: "tv-simulator-1", scenarios: tvScenarios, model, promptVersion,
+  return { id: "tv", version: "tv-simulator-2", scenarios: tvScenarios, model, promptVersion,
     async execute(input: Scenario, signal: AbortSignal): Promise<Assessment> {
       const scenario = input as Scenario<TvState>, environment = new TvEnvironment(scenario, skills);
       const cap = constants.TV_AGENT_MAX_ITERATIONS_CAP;
