@@ -168,6 +168,9 @@ const wordingOnly: Array<[string, Step[], Step[]]> = [
   ["a split preserves mixed verdicts across overlapping citations",
     [["phase", "pass", [0, 1, 2]], ["phase", "fail", [0]]],
     [["phase", "pass", [0, 1]], ["phase", "pass", [0, 2]], ["phase", "fail", [0]]]],
+  ["a single verdict on the same complete citation set disambiguates a mixed shared citation",
+    [["app_ready", "pass", [0, 1]], ["content_playing", "fail", [0, 2]]],
+    [["open app", "pass", [1, 0]], ["playback", "fail", [0]]]],
   ["mixed verdicts on shared evidence when the other steps match by objective", [["request_routed", "pass", [0]], ["target_kept", "fail", [0]]], [["request_routed", "pass", [0]], ["device retained", "fail", [0]]]],
 ];
 for (const [name, primary, reviewer] of wordingOnly) test(`step differences do not require review: ${name}`, async () => {
@@ -186,6 +189,9 @@ const conflicting: Array<[string, Step[], Step[]]> = [
   ["failures on unrelated evidence", [["request_routed", "fail", [0]]], [["target_kept", "fail", [1]]]],
   ["a step without evidence that the other judge passed", [["state_verified", "unknown", []]], [["final state seen", "pass", [0]]]],
   ["mixed verdicts on shared evidence that wording cannot pair", [["ready", "pass", [0]], ["playing", "fail", [0]]], [["video started", "pass", [0]], ["tv on", "fail", [0]]]],
+  ["one broad citation cannot resolve mixed verdicts on repeated objectives",
+    [["phase", "pass", [0, 1]], ["phase", "fail", [0, 2]]],
+    [["phase", "pass", [0]], ["phase", "fail", [0]]]],
   ["a repeated objective with its verdicts swapped between evidence", [["phase", "pass", [0]], ["phase", "fail", [1]]], [["phase", "fail", [0]], ["phase", "pass", [1]]]],
   ["identical objectives with evidence swapped between opposite verdicts", [[
     "ready", "pass", [0],
@@ -241,6 +247,9 @@ test("identical steps record no difference, and reworded steps do not mask an ou
   const steps: Step[] = [["ready", "pass", [0]], ["playing", "fail", [0]]];
   const same = await compareSteps(steps, [...steps].reverse());
   assert.equal(same.stepDifferences, false); assert.equal(same.reviewRequired, false);
+  const sharedObjective: Step[] = [["phase", "pass", [0]], ["phase", "fail", [0]]];
+  const exact = await compareSteps(sharedObjective, [...sharedObjective].reverse());
+  assert.equal(exact.stepDifferences, false); assert.equal(exact.reviewRequired, false);
   const extraCitation = await compareSteps([["ready", "pass", [0]], ["playing", "fail", [1]]], [["ready", "pass", [0, 1]], ["playing", "fail", [1]]]);
   assert.equal(extraCitation.stepDifferences, false); assert.deepEqual(extraCitation.disagreements, []);
   const outcome = await compareSteps([["request_routed", "pass", [0]]], [["routing done", "pass", [0]]], "fail");

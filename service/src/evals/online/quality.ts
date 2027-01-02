@@ -69,8 +69,6 @@ function sharedStepVerdictsConflict(
 function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
   const matched = new Set<StepGrade>();
   const agreesWith = (step: StepGrade, peers: StepGrade[]) => peers.some(peer => peer.verdict === step.verdict);
-  const hasObjectiveMatch = (step: StepGrade, peers: StepGrade[]) =>
-    peers.some(peer => sameObjectiveAndVerdict(step, peer));
 
   const cited = (steps: StepGrade[]) => steps.filter(step => step.evidenceIds.length);
   const citationSet = (step: StepGrade) => [...new Set(step.evidenceIds)].sort();
@@ -79,6 +77,30 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
   // Overlapping citation sets can obscure a contradiction on the same complete set.
   if (sharedStepVerdictsConflict(cited(a), cited(b), citedObjective, exactCitationVerdicts)) return true;
 
+  const matchExactCitations = (steps: StepGrade[], peers: StepGrade[]) => {
+    const peerVerdicts = new Set(cited(peers).map(citedVerdict));
+    for (const step of cited(steps)) {
+      if (peerVerdicts.has(citedVerdict(step))) matched.add(step);
+    }
+  };
+  matchExactCitations(a, b);
+  matchExactCitations(b, a);
+
+  const unpairedAtCitation = (steps: StepGrade[], peers: StepGrade[]) => steps.filter(step => {
+    const exactEvidence = JSON.stringify(citationSet(step));
+    const sameEvidence = (peer: StepGrade) => JSON.stringify(citationSet(peer)) === exactEvidence;
+    const sameObjectiveVerdict = peers.filter(peer => sameObjectiveAndVerdict(step, peer));
+    if (sameObjectiveVerdict.some(sameEvidence)) return false;
+
+    // A complete citation set still cannot distinguish steps holding different verdicts on that same set.
+    const otherEvidenceVerdict = (peer: StepGrade) => peer.verdict !== step.verdict && sameEvidence(peer);
+    if (matched.has(step) && !steps.some(otherEvidenceVerdict) && !peers.some(otherEvidenceVerdict)) return false;
+
+    const otherObjectiveVerdict = (peer: StepGrade) =>
+      peer.objective === step.objective && peer.verdict !== step.verdict;
+    return !sameObjectiveVerdict.length || steps.some(otherObjectiveVerdict) || peers.some(otherObjectiveVerdict);
+  });
+
   for (const id of new Set(a.flatMap(step => step.evidenceIds))) {
     const left = a.filter(step => step.evidenceIds.includes(id));
     const right = b.filter(step => step.evidenceIds.includes(id));
@@ -86,11 +108,8 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
     if (!left.some(step => agreesWith(step, right))) return true;
     if (sharedStepVerdictsConflict(left, right, objectiveOf)) return true;
 
-    // Mixed verdicts on a shared citation may be swapped. Identical objectives can disambiguate them.
-    const unpaired = [
-      ...left.filter(step => !hasObjectiveMatch(step, right)),
-      ...right.filter(step => !hasObjectiveMatch(step, left)),
-    ];
+    // Exact citation matches or objectives with one verdict can disambiguate mixed verdicts.
+    const unpaired = [...unpairedAtCitation(left, right), ...unpairedAtCitation(right, left)];
     if (new Set(unpaired.map(step => step.verdict)).size > 1) return true;
   }
 
@@ -106,15 +125,6 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
       matched.add(right[0]);
     }
   }
-
-  const matchExactCitations = (steps: StepGrade[], peers: StepGrade[]) => {
-    const peerVerdicts = new Set(cited(peers).map(citedVerdict));
-    for (const step of cited(steps)) {
-      if (peerVerdicts.has(citedVerdict(step))) matched.add(step);
-    }
-  };
-  matchExactCitations(a, b);
-  matchExactCitations(b, a);
 
   const unmatched = (steps: StepGrade[]) => steps.filter(step => !matched.has(step) && step.verdict !== "pass");
   const left = unmatched(a), right = unmatched(b);
