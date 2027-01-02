@@ -194,6 +194,15 @@ test("identically named entries need the user to choose", async (t) => {
   });
 });
 
+test("a named scene ID must match the complete ID of the selected duplicate", async (t) => {
+  const home = [state("scene.relax", "Relax"), state("scene.relax_2", "Relax")];
+  const f = await fixture(t, { home, steps: [activate("scene.relax"), done(), activate("scene.relax_2"), done()] });
+  assert.equal((await f.run("Activate scene.relax_2", allow)).success, false);
+  assert.deepEqual(f.posts, []);
+  assert.equal((await f.run("Activate scene.relax_2.", allow)).success, true);
+  assert.deepEqual(f.posts, ["scene/turn_on scene.relax_2"]);
+});
+
 test("scripts and scenes with protected or hidden contents need confirmation", async (t) => {
   for (const entityId of ["script.bedtime", "scene.away", "scene.cloud"]) await t.test(entityId, async (t) => {
     const f = await fixture(t, { steps: [activate(entityId), done()] });
@@ -230,6 +239,28 @@ test("the direct HA command path cannot run a script unconfirmed", async (t) => 
   assert.deepEqual(f.posts, []);
   assert.equal((await executeHomeAssistantCapability("good night", { authorize: allow })).success, true);
   assert.deepEqual(f.posts, ["script/turn_on script.bedtime"]);
+});
+
+test("named script services must agree with the script reviewed for confirmation", async (t) => {
+  const { executeHomeAssistantCapability } = await import("../src/assistantCapabilities");
+  await t.test("mismatched named service", async (t) => {
+    const f = await fixture(t, {
+      steps: [],
+      plan: [GOOD_NIGHT[0], { url_path: "script/other", entity_id: "script.bedtime" }],
+    });
+    const result = await executeHomeAssistantCapability("good night", {
+      authorize: async () => assert.fail("a mismatched plan must be rejected before review"),
+    });
+    assert.equal(result.success, false);
+    assert.deepEqual(f.posts, []);
+  });
+  await t.test("matching named service", async (t) => {
+    const f = await fixture(t, { steps: [], plan: { url_path: "script/bedtime", entity_id: "script.bedtime" } });
+    assert.equal((await executeHomeAssistantCapability("good night", { authorize: refuse })).success, false);
+    assert.deepEqual(f.posts, []);
+    assert.equal((await executeHomeAssistantCapability("good night", { authorize: allow })).success, true);
+    assert.deepEqual(f.posts, ["script/bedtime script.bedtime"]);
+  });
 });
 
 test("tools refuse to act without a channel that can confirm", async (t) => {

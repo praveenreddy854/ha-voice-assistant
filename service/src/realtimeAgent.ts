@@ -219,7 +219,7 @@ export const REALTIME_TOOLS = [
     type: "function",
     name: "control_active_run",
     description:
-      "Control the active TV, ScheduledTaskAgent, SceneRoutineAgent, or Home Assistant run after the wake phrase has paused it. Use continue to resume the exact run, stop to cancel it, or change to cancel it and start a replacement. For change, provide the complete revised instruction and its target domain.",
+      "Control the active TV, ScheduledTaskAgent, SceneRoutineAgent, or Home Assistant run after the wake phrase has paused it. Use continue to resume the exact run, stop to cancel it, or change to review and start a replacement. For change, provide the complete revised instruction and its target domain. If confirmation is required, keep the original job paused and repeat the same change with confirmed=true only after the user agrees.",
     parameters: {
       type: "object",
       properties: {
@@ -327,7 +327,7 @@ Confirmation policy:
 - Protected opening actions require confirmation: opening or unlocking the front door, back door, or garage door.
 - Bulk destructive actions require confirmation.
 - Home Assistant commands, scenes, scripts, and routines can hide protected actions. The run asks when it needs confirmation. If the user answers yes, repeat the same request to the same tool with confirmed=true; if they decline, do nothing. Never set confirmed=true on a first request.
-- If a tool returns confirmation_required, call await_user_followup, then ask the user to confirm.
+- If a tool returns confirmation_required, call await_user_followup, then ask the confirmation question exactly as returned. After the user agrees to a replacement, repeat the same control_active_run change with the same prompt and domain and confirmed=true.
 
 Specialist behavior:
 - Do not narrate tool calls or internal Specialist agent iterations.

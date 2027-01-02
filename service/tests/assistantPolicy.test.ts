@@ -18,6 +18,13 @@ test("protects opening actions and bulk destructive actions", () => {
 
 test("confirmation answers must be unambiguous", () => {
   assert.equal(classifyConfirmationAnswer("yes"), "confirmed");
+  assert.equal(classifyConfirmationAnswer("Yes, please!"), "confirmed");
+  assert.equal(classifyConfirmationAnswer("Yes, please don't"), "unclear");
+  assert.equal(classifyConfirmationAnswer("Yes, unlock only the front door"), "unclear");
+  assert.equal(classifyConfirmationAnswer("Yes, unlock only the front door", 'unlock "Front Door"'), "confirmed");
+  assert.equal(classifyConfirmationAnswer("Yes, unlock only the back door", 'unlock "Front Door"'), "unclear");
+  assert.equal(classifyConfirmationAnswer("Yes, don't unlock the front door", 'unlock "Front Door"'), "unclear");
+  assert.equal(classifyConfirmationAnswer("Yes, unlock the front door and the gate", 'unlock "Front Door"'), "unclear");
   assert.equal(classifyConfirmationAnswer("go ahead"), "confirmed");
   assert.equal(classifyConfirmationAnswer("don't"), "declined");
   assert.equal(classifyConfirmationAnswer("maybe"), "unclear");
@@ -116,4 +123,10 @@ test("confirmation discloses cover position and temperature without including al
   assert.match(full.summary, /temperature of "climate.hall" to 19 degrees/);
   assert.doesNotMatch(full.summary, /4321/);
   assert.notEqual(partial.key, full.key);
+});
+
+test("a script stop is described accurately in a protected plan", () => {
+  const stop = reviewHAAction({ url_path: "script/turn_off", entity_id: "script.bedtime" });
+  const unlock = reviewHAAction({ url_path: "lock/unlock", entity_id: "lock.entry" });
+  assert.match(confirmationRequest([stop, unlock])!.summary, /stop the script "script.bedtime"/);
 });

@@ -30,8 +30,8 @@ test("shared production voice prompt and tool schemas match the GPT Live migrati
   const tools = source.slice(source.indexOf("export const REALTIME_TOOLS ="), source.indexOf("\n\nexport function buildRealtimeInstructions")).replace(/^export /, "").trim();
   const prompt = source.slice(source.indexOf("const REALTIME_INSTRUCTIONS ="), source.indexOf("\n  return REALTIME_INSTRUCTIONS;")).trim();
   const hash = (text: string) => createHash("sha256").update(text).digest("hex");
-  assert.equal(hash(tools), "1b255c225c140f6962768ed1872a94911fc6e7a90b95dff724317432f2dbc0e4");
-  assert.equal(hash(prompt), "0556fc0d55e8dcdce03a836536c8b0c1a38c9f46befaf5f6c6d4648aa26fbbf7");
+  assert.equal(hash(tools), "8d5b903ef77a329b963fe6571770a3cf2b03213e2ac63973637dd7c2707f4130");
+  assert.equal(hash(prompt), "a3648ab3eec37ab368ecf4eb93ddac5c54b5c82ed3b80344484a3c7bb2b025c5");
   assert.equal(REALTIME_TOOLS.length, 12);
   assert.doesNotMatch(buildRealtimeInstructions(), /Known smart-home devices|user's address/);
   assert.match(buildRealtimeInstructions({ devices: ["fixture-device"], address: "Seattle" }), /Known smart-home devices fixture-device\./);

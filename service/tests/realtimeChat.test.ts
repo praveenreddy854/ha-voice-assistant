@@ -933,9 +933,24 @@ test("after a paused job is redirected to another domain, stop applies to its re
     return "Done.";
   }, {
     getActiveRun: (domain?: string) => domain ? runs[domain] : runs.home_assistant ?? runs.tv,
-    startActiveRun: () => { runs.home_assistant = { id: "ha-job", domain: "home_assistant", status: "running" }; return { jobId: "ha-job" }; },
+    startActiveRun: (job: Message) => {
+      const run = {
+        id: "ha-job", domain: "home_assistant", prompt: job.prompt, status: "running",
+        activate: () => { runs.home_assistant = run; return true; },
+      };
+      job.execute(run).then((value: unknown) => job.onComplete(value, run));
+      return { jobId: run.id };
+    },
     pauseActiveRun: (domain: string) => { runs[domain].status = "paused"; return runs[domain]; },
     cancelActiveRun: (domain: string) => { const old = runs[domain]; stopped.push(old.id); runs[domain] = undefined; return old; },
+  }, {
+    executeHomeAssistantCapability: async (prompt: string, { authorize }: Message) => {
+      const protectedAction = prompt === "Unlock the front door";
+      const message = await authorize([{
+        key: prompt, description: prompt.toLowerCase(), needsConfirmation: protectedAction,
+      }]);
+      return { success: !message, message: message || "Home Assistant accepted the request." };
+    },
   });
   const say = async (text: string) => {
     fixture.client.receive({ type: "user_text", text });
@@ -952,6 +967,71 @@ test("after a paused job is redirected to another domain, stop applies to its re
   await say("stop");
   assert.deepEqual(stopped, ["tv-job", "ha-job"]);
   cleanup(fixture);
+});
+
+test("a protected replacement keeps the original paused until the exact plan is approved", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const manager = requireModule("../src/activeRunManager") as typeof import("../src/activeRunManager");
+  const original = manager.startActiveRun({
+    domain: "home_assistant",
+    prompt: "Turn on the lamp",
+    execute: ({ abortSignal }) => new Promise((_resolve, reject) => {
+      abortSignal.addEventListener("abort", () => reject(abortSignal.reason), { once: true });
+    }),
+  });
+  manager.pauseActiveRun("home_assistant");
+  const executed: string[] = [];
+  const results: string[] = [];
+  const replacementPrompt = "Run the evening routine";
+  const unlock = { key: "lock/unlock lock.entry", description: 'unlock "Front Door"', needsConfirmation: true };
+  let action = unlock;
+  const fixture = proxyFixture(async (request, _instructions, _tools, execute) => {
+    results.push(await execute("control_active_run", {
+      action: "change", domain: "scene_routine", prompt: replacementPrompt,
+      confirmed: request.command !== replacementPrompt,
+    }));
+    return results.at(-1)!;
+  }, manager, {
+    executeSceneRoutineCapability: async (_prompt: string, { authorize }: Message) => {
+      const message = await authorize([action]);
+      if (message) return { success: false, message };
+      executed.push(action.key);
+      return { success: true, message: "Home Assistant accepted the request." };
+    },
+  });
+  t.after(() => {
+    manager.cancelActiveRun("home_assistant");
+    manager.cancelActiveRun("scene_routine");
+    cleanup(fixture);
+  });
+  fixture.client.receive({ type: "input_start" });
+  const say = async (text: string) => {
+    fixture.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
+    return results.at(-1)!;
+  };
+  const assertOriginalPaused = () => {
+    assert.equal(manager.getActiveRun("home_assistant")?.id, original.jobId);
+    assert.equal(manager.getActiveRun("home_assistant")?.status, "paused");
+    assert.equal(manager.getActiveRun("scene_routine"), null);
+    assert.deepEqual(executed, []);
+  };
+
+  assert.match(await say(replacementPrompt), /confirmation_required:.*unlock "Front Door"/);
+  assertOriginalPaused();
+  assert.match(await say("Yes, unlock only the back door"), /confirmation_required/);
+  assertOriginalPaused();
+
+  action = { key: "light/turn_off light.den", description: "turn off the den light", needsConfirmation: false };
+  assert.match(await say("Yes, please don't"), /confirmation_required:.*turn off the den light/);
+  assertOriginalPaused();
+  action = unlock;
+  assert.match(await say("Yes, please"), /confirmation_required:.*unlock "Front Door"/);
+  assertOriginalPaused();
+  assert.equal(JSON.parse(await say("Yes, unlock only the front door")).success, true);
+  assert.equal(manager.getActiveRun("home_assistant"), null);
+  assert.deepEqual(executed, [action.key]);
 });
 
 for (const replaced of [true, false]) test(`follow-ups to a paused TV job that is gone ${replaced ? "never touch its replacement" : "cancel nothing"}`, async (t) => {
@@ -1129,7 +1209,7 @@ test("a spoken scene phrase reaches the SceneRoutineAgent and asks before protec
     assert.deepEqual(executed, [], "another conversation cannot answer the question");
     fixture.client.receive({ type: "conversation_history", history: [], conversationId: "browser" });
     await say("good night", call());
-    await say("yes", call(true), call(true));
+    await say("Yes, please", call(true), call(true));
     assert.match(runtime, /"status":"failed","result":"This needs confirmation.*Please confirm/);
     assert.deepEqual(executed, ["good night:script.other"], "one answer authorizes a single run");
   }

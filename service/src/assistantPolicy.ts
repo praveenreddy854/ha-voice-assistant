@@ -16,10 +16,10 @@ export function needsActionConfirmation(command: string): boolean {
   return protectedOpening || bulkDestructive;
 }
 
-export function classifyConfirmationAnswer(answer: string): ConfirmationDecision {
-  const normalized = answer.trim().toLowerCase();
+export function classifyConfirmationAnswer(answer: string, disclosedAction?: string): ConfirmationDecision {
+  const normalized = answer.trim().toLowerCase().replace(/\s+/g, " ");
   if (
-    /^(?:yes|yeah|yep|confirm|confirmed|do it|go ahead|proceed|please do|open it|unlock it)[.!]?$/i.test(
+    /^(?:yes|yeah|yep|confirm|confirmed|do it|go ahead|proceed|please do|open it|unlock it)(?:,? please)?[.!]?$/.test(
       normalized
     )
   ) {
@@ -31,6 +31,15 @@ export function classifyConfirmationAnswer(answer: string): ConfirmationDecision
     )
   ) {
     return "declined";
+  }
+  // A restatement can approve only the one action the server actually disclosed.
+  // The resolved plan still must match at execution.
+  const restatement = normalized.match(/^(?:yes|yeah|yep)(?:,\s*|\s+)(.+)$/)?.[1];
+  if (disclosedAction && restatement && !/\b(?:no|not|never|except|instead|rather|but|also)\b|n['’]t\b/.test(restatement)) {
+    const normalizeAction = (value: string) => value
+      .toLowerCase().replace(/["“”]/g, "").replace(/[.!?]+$/, "")
+      .replace(/\b(?:the|a|an|only)\b/g, "").replace(/\s+/g, " ").trim();
+    if (normalizeAction(restatement) === normalizeAction(disclosedAction)) return "confirmed";
   }
   return "unclear";
 }
@@ -118,7 +127,11 @@ function canonicalServiceData(data: HassServiceCommand["service_data"]): string 
 
 function describeHAAction(command: HassServiceCommand, name: string): string {
   const domain = command.entity_id.split(".")[0];
-  if (domain === "script") return `run the script "${name}"`;
+  if (domain === "script") {
+    const service = command.url_path.split("/")[1];
+    const operation = service === "turn_off" ? "stop" : service === "toggle" ? "toggle" : "run";
+    return `${operation} the script "${name}"`;
+  }
   if (domain === "scene") return `activate the scene "${name}"`;
   const { position, temperature } = command.service_data ?? {};
   if (command.url_path === "cover/set_cover_position" && Number.isFinite(position)) {

@@ -68,8 +68,11 @@ async function activate(
   }
   const request = normalized(run.request);
   const twins = available.filter((state) => state !== target && normalized(nameOf(state)) === normalized(name));
-  const specified = request.includes(entityId) ||
-    (new RegExp(`\\b${kind}\\b`).test(request) && twins.every((state) => kindOf(state) !== kind));
+  const explicitIds = new Set<string>(request.match(/\b(?:scene|script)\.[a-z0-9_]+\b/g));
+  const specified = explicitIds.has(entityId) || (
+    new RegExp(`\\b${kind}\\b`).test(request) &&
+    twins.every((state) => kindOf(state) !== kind && !explicitIds.has(state.entity_id))
+  );
   if (twins.length > 0 && !specified) {
     return {
       success: false,

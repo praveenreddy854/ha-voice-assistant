@@ -212,6 +212,14 @@ function validateHAPlan(body: HassTranslationResponse, deviceStates: Record<stri
       continue;
     }
     if (!/^[a-z][a-z0-9_]*\/[a-z][a-z0-9_]*$/.test(urlPath)) throw new Error("Invalid Home Assistant service path.");
+    const [domain, service] = urlPath.split("/");
+    if (domain === "script" && (
+      !command.entity_id.startsWith("script.") ||
+      service === "reload" ||
+      (!["turn_on", "turn_off", "toggle"].includes(service) && command.entity_id !== `script.${service}`)
+    )) {
+      throw new Error("The script service must match its script entity and act only on that script.");
+    }
     const requiredPowerFeature = MEDIA_PLAYER_POWER_FEATURES[urlPath];
     const supportedFeatures = state.attributes.supported_features;
     if (command.entity_id.startsWith("media_player.") && requiredPowerFeature &&

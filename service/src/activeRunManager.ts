@@ -27,6 +27,7 @@ export interface ActiveRunSnapshot {
 export interface ActiveRunContext extends ActiveRunSnapshot {
   abortSignal: AbortSignal;
   pauseGate: AgentPauseGate;
+  activate(): boolean;
 }
 
 interface ManagedActiveRun {
@@ -43,6 +44,8 @@ export interface StartActiveRunOptions<T> {
   domain: ActiveRunDomain;
   prompt: string;
   execute: (context: ActiveRunContext) => Promise<T>;
+  /** Prepare a replacement while leaving the current run available to the user. */
+  deferActivation?: boolean;
   onComplete?: (result: T, run: ActiveRunSnapshot) => void | Promise<void>;
   onError?: (message: string, run: ActiveRunSnapshot) => void | Promise<void>;
   onCancelled?: (run: ActiveRunSnapshot) => void | Promise<void>;
@@ -164,7 +167,6 @@ export function startActiveRun<T>(
   options: StartActiveRunOptions<T>
 ): StartActiveRunResult {
   const replacedRun = getActiveRun(options.domain) ?? undefined;
-  cancelActiveRun(options.domain);
 
   const run: ManagedActiveRun = {
     id: randomUUID(),
@@ -175,25 +177,35 @@ export function startActiveRun<T>(
     pauseController: new AgentPauseController(),
     startedAt: new Date().toISOString(),
   };
-  activeRuns.set(run.domain, run);
   const originSessionId = getRequestContext()?.originSessionId || getActiveSessionId() || undefined;
   retain(() => {
     createTrace(jobTraceId(run.id), "async_job", run.prompt);
-    addEvent(jobTraceId(run.id), "job.accepted", "Server-owned background job accepted", {
+  });
+  function activate(): boolean {
+    if (run.status === "cancelled") return false;
+    const current = getActiveRun(run.domain);
+    if (current?.id === run.id) return true;
+    if (current?.id !== replacedRun?.id) return false;
+    cancelActiveRun(run.domain);
+    activeRuns.set(run.domain, run);
+    retain(() => addEvent(jobTraceId(run.id), "job.accepted", "Server-owned background job accepted", {
       jobId: run.id, domain: run.domain, originSessionId,
       requestReceivedAt: getRequestContext()?.receivedAt || run.startedAt,
       evidenceScope: "Backend execution and notification callbacks only; no inferred audio playback or physical completion",
-    });
-  });
+    }));
+    return true;
+  }
+  if (!options.deferActivation) activate();
   void withRequestContext(getRequestContext()?.receivedAt || run.startedAt,
-    () => withTraceSession(jobTraceId(run.id), () => executeManagedRun(run, options)),
+    () => withTraceSession(jobTraceId(run.id), () => executeManagedRun(run, options, activate)),
     { jobId: run.id, originSessionId });
   return { jobId: run.id, replacedRun };
 }
 
 async function executeManagedRun<T>(
   run: ManagedActiveRun,
-  options: StartActiveRunOptions<T>
+  options: StartActiveRunOptions<T>,
+  activate: () => boolean
 ): Promise<void> {
   let cancellationNotified = false;
   let success = false, finalMessage = "Background job interrupted";
@@ -213,6 +225,7 @@ async function executeManagedRun<T>(
       ...snapshot(run),
       abortSignal: run.abortController.signal,
       pauseGate: run.pauseController,
+      activate,
     });
     if (run.status !== "cancelled") {
       retain(() => addEvent(jobTraceId(run.id), "job.execution.completed", resultMessage(result)));

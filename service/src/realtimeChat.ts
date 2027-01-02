@@ -22,6 +22,7 @@ import {
   ActiveRunDomain,
   cancelActiveRun,
   getActiveRun,
+  type ActiveRunContext,
   type ActiveRunSnapshot,
   pauseActiveRun,
   resumeActiveRun,
@@ -56,7 +57,9 @@ let pendingFollowUp = false;
 interface VoiceDelivery {
   session: WebSocket;
   conversationId: string;
+  signal: AbortSignal;
   confirmationAnswer: ReturnType<typeof classifyConfirmationAnswer>;
+  hadPendingConfirmation: boolean;
   requiresActionConfirmation: boolean;
   // The job this request refers to, and every job it may affect.
   run: ActiveRunSnapshot | null;
@@ -279,10 +282,13 @@ function recentJobOutcomes(conversationId: string): RecentJobOutcome[] {
       domain, request, status, result, secondsAgo: Math.round((now - endedAt) / 1000),
     }));
 }
-function trackVoiceJob(domain: ActiveRunDomain, prompt: string) {
+function trackVoiceJob(domain: ActiveRunDomain, prompt: string, preparingReplacement = false) {
   const job: VoiceJob = { delivery: voiceDelivery.getStore() };
-  voiceJobs.set(domain, job);
-  if (pausedJob?.domain === domain) pausedJob = undefined;
+  const register = () => {
+    voiceJobs.set(domain, job);
+    if (pausedJob?.domain === domain) pausedJob = undefined;
+  };
+  if (!preparingReplacement) register();
   const notify = (payload: JsonRecord) => {
     if (job.delivery) job.delivery.client(payload);
     else sendClient(payload);
@@ -300,7 +306,9 @@ function trackVoiceJob(domain: ActiveRunDomain, prompt: string) {
   };
   return {
     ended,
+    isAccepted: () => job.jobId !== undefined,
     accepted: (jobId: string) => {
+      if (preparingReplacement) register();
       job.jobId = jobId;
       notify({ type: "async_job_started", domain, jobId });
     },
@@ -319,28 +327,77 @@ function trackVoiceJob(domain: ActiveRunDomain, prompt: string) {
 
 // A later turn can approve the exact resolved plan once, after an explicit yes.
 const CONFIRMATION_TTL_MS = 2 * 60_000;
-let pendingConfirmation: { key: string; expiresAt: number; turn: VoiceDelivery } | undefined;
-function voiceAuthorizer(confirmed: boolean, prompt: string): HAAuthorizer {
+let pendingConfirmation: {
+  key: string;
+  expiresAt: number;
+  turn: VoiceDelivery;
+  singleAction?: string;
+  replacementKey?: string;
+} | undefined;
+function voiceAuthorizer(confirmed: boolean, prompt: string, replacementKey?: string): HAAuthorizer {
   const turn = voiceDelivery.getStore();
   return async (actions) => {
+    const asked = pendingConfirmation;
+    const answering = confirmed && turn?.confirmationAnswer === "confirmed" && asked &&
+      asked.turn !== turn && asked.turn.conversationId === turn.conversationId;
+    const retry = turn?.hadPendingConfirmation && (confirmed || turn.confirmationAnswer === "confirmed");
     const request = confirmationRequest(
       actions,
-      needsActionConfirmation(prompt) || turn?.requiresActionConfirmation
+      answering || retry || needsActionConfirmation(prompt) || turn?.requiresActionConfirmation
     );
     if (!request) return undefined;
-    const asked = pendingConfirmation;
-    if (
-      confirmed && turn?.confirmationAnswer === "confirmed" && asked &&
-      asked.turn !== turn && asked.turn.conversationId === turn.conversationId
-    ) {
+    if (answering) {
       pendingConfirmation = undefined;
-      if (Date.now() < asked.expiresAt && request.key === asked.key) return undefined;
+      if (Date.now() < asked.expiresAt && request.key === asked.key && replacementKey === asked.replacementKey) {
+        return undefined;
+      }
     }
-    if (turn) pendingConfirmation = { key: request.key, expiresAt: Date.now() + CONFIRMATION_TTL_MS, turn };
+    if (turn) pendingConfirmation = {
+      key: request.key,
+      expiresAt: Date.now() + CONFIRMATION_TTL_MS,
+      turn,
+      singleAction: actions.length === 1 ? actions[0].description : undefined,
+      replacementKey,
+    };
     return `This needs confirmation, so no device requests were sent for it. Please confirm: should I ${request.summary}?`;
   };
 }
 const asksUser = (message: string) => /\?\s*$/.test(message);
+
+type ReplacementResult = { jobId: string } | { message: string; answered?: boolean };
+
+interface ReplacementReview {
+  prior: ActiveRunSnapshot;
+  targetId?: string;
+  finished(result: ReplacementResult): void;
+}
+
+function authorizeVoiceAction(
+  confirmed: boolean,
+  run: ActiveRunContext,
+  accepted: (jobId: string) => void,
+  replacement?: ReplacementReview,
+): HAAuthorizer {
+  if (!replacement) return voiceAuthorizer(confirmed, run.prompt);
+  const { prior } = replacement;
+  const turn = voiceDelivery.getStore();
+  const authorize = voiceAuthorizer(confirmed, run.prompt, JSON.stringify([prior.domain, prior.id, run.domain, replacement.targetId]));
+  const currentPrior = () => {
+    const current = getActiveRun(prior.domain);
+    return !turn?.signal.aborted && current?.id === prior.id && current.status === prior.status;
+  };
+  return async (actions) => {
+    const changed = "The prior job changed while the replacement was being reviewed. No replacement device requests were sent.";
+    if (!currentPrior()) return changed;
+    const refusal = await authorize(actions);
+    if (refusal) return refusal;
+    if (!currentPrior() || !run.activate()) return changed;
+    if (prior.domain !== run.domain) cancelActiveRun(prior.domain);
+    if (pausedJob?.id === prior.id) pausedJob = undefined;
+    accepted(run.id);
+    replacement.finished({ jobId: run.id });
+  };
+}
 
 function startRealtimeTvJob(prompt: string) {
   const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("tv", prompt);
@@ -406,18 +463,18 @@ function startRealtimeScheduledTaskJob(prompt: string) {
   return started;
 }
 
-function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean) {
-  const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("scene_routine", prompt);
-  const authorize = voiceAuthorizer(confirmed, prompt);
+function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean, replacement?: ReplacementReview) {
+  const { accepted, isAccepted, ended, notify, speak, onCancelled } = trackVoiceJob("scene_routine", prompt, !!replacement);
   const started = startActiveRun({
     domain: "scene_routine",
     prompt,
     onCancelled,
+    deferActivation: !!replacement,
     execute: async (run) => {
       const result = await executeSceneRoutineCapability(run.prompt, {
         abortSignal: run.abortSignal,
         pauseGate: run.pauseGate,
-        authorize,
+        authorize: authorizeVoiceAction(confirmed, run, accepted, replacement),
       });
       if (!result.success && !asksUser(result.message)) {
         throw new Error(result.message);
@@ -426,6 +483,7 @@ function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean) {
     },
     onComplete: (message, run) => {
       ended(asksUser(message) ? "failed" : "completed", message);
+      if (replacement && !isAccepted()) return replacement.finished({ message, answered: !asksUser(message) });
       notify({
         type: "async_job_finished",
         domain: "scene_routine",
@@ -440,6 +498,7 @@ function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean) {
     },
     onError: (message, run) => {
       ended("failed", message);
+      if (replacement && !isAccepted()) return replacement.finished({ message });
       notify({
         type: "async_job_finished",
         domain: "scene_routine",
@@ -451,22 +510,22 @@ function startRealtimeSceneRoutineJob(prompt: string, confirmed: boolean) {
       );
     },
   });
-  accepted(started.jobId);
+  if (!replacement) accepted(started.jobId);
   return started;
 }
 
-function startRealtimeHomeAssistantJob(command: string, confirmed: boolean) {
-  const { accepted, ended, notify, speak, onCancelled } = trackVoiceJob("home_assistant", command);
-  const authorize = voiceAuthorizer(confirmed, command);
+function startRealtimeHomeAssistantJob(command: string, confirmed: boolean, replacement?: ReplacementReview) {
+  const { accepted, isAccepted, ended, notify, speak, onCancelled } = trackVoiceJob("home_assistant", command, !!replacement);
   const started = startActiveRun({
     domain: "home_assistant",
     prompt: command,
     onCancelled,
+    deferActivation: !!replacement,
     execute: async (run) => {
       const result = await executeHomeAssistantCapability(run.prompt, {
         abortSignal: run.abortSignal,
         pauseGate: run.pauseGate,
-        authorize,
+        authorize: authorizeVoiceAction(confirmed, run, accepted, replacement),
       });
       if (!result.success && !asksUser(result.message)) {
         throw new Error(result.message || "Home Assistant action failed.");
@@ -478,6 +537,7 @@ function startRealtimeHomeAssistantJob(command: string, confirmed: boolean) {
     },
     onComplete: (result, run) => {
       ended(asksUser(result.message) ? "failed" : "completed", result.message);
+      if (replacement && !isAccepted()) return replacement.finished({ message: result.message, answered: result.isAnswer });
       notify({
         type: "async_job_finished",
         domain: "home_assistant",
@@ -495,6 +555,7 @@ function startRealtimeHomeAssistantJob(command: string, confirmed: boolean) {
     },
     onError: (message, run) => {
       ended("failed", message);
+      if (replacement && !isAccepted()) return replacement.finished({ message });
       notify({
         type: "async_job_finished",
         domain: "home_assistant",
@@ -506,40 +567,32 @@ function startRealtimeHomeAssistantJob(command: string, confirmed: boolean) {
       );
     },
   });
-  accepted(started.jobId);
+  if (!replacement) accepted(started.jobId);
   return started;
 }
 
-function startReplacementRun(
+async function startReplacementRun(
   domain: ActiveRunDomain,
   prompt: string,
   confirmed: boolean,
-  replacedDomain: ActiveRunDomain
-) {
-  if (
-    domain === "home_assistant" &&
-    needsActionConfirmation(prompt) &&
-    !confirmed
-  ) {
-    return null;
+  prior: ActiveRunSnapshot,
+): Promise<ReplacementResult> {
+  if (domain === "home_assistant" || domain === "scene_routine") {
+    return new Promise((finished) => {
+      const review = { prior, targetId: getActiveRun(domain)?.id, finished };
+      if (domain === "home_assistant") startRealtimeHomeAssistantJob(prompt, confirmed, review);
+      else startRealtimeSceneRoutineJob(prompt, confirmed, review);
+    });
   }
-  if (replacedDomain !== domain) {
-    cancelActiveRun(replacedDomain);
-  }
+  if (prior.domain !== domain) cancelActiveRun(prior.domain);
   if (domain === "tv") return startRealtimeTvJob(prompt);
-  if (domain === "scheduled_task") {
-    return startRealtimeScheduledTaskJob(prompt);
-  }
-  if (domain === "scene_routine") {
-    return startRealtimeSceneRoutineJob(prompt, confirmed);
-  }
-  return startRealtimeHomeAssistantJob(prompt, confirmed);
+  return startRealtimeScheduledTaskJob(prompt);
 }
 
-function controlActiveRun(
+async function controlActiveRun(
   args: JsonRecord,
   requiredDomain?: ActiveRunDomain
-): string {
+): Promise<string> {
   const action = typeof args.action === "string" ? args.action : "";
   if (action !== "continue" && action !== "stop" && action !== "change") {
     return JSON.stringify({
@@ -662,14 +715,16 @@ function controlActiveRun(
         message: `The change was not made because another ${activeRunLabel(replacementDomain)} job started meanwhile. The original ${activeRunLabel(activeRun.domain)} job is unchanged and can still be continued or stopped. Tell the user.`,
       });
     }
-    const started = startReplacementRun(
-      replacementDomain,
-      prompt,
-      args.confirmed === true,
-      activeRun.domain
-    );
-    if (!started) {
-      return "confirmation_required: Ask the user to confirm this protected or bulk destructive replacement before executing it.";
+    const started = await startReplacementRun(replacementDomain, prompt, args.confirmed === true, activeRun);
+    if ("message" in started) {
+      if (started.message.startsWith("This needs confirmation,")) {
+        pendingFollowUp = true;
+        return `confirmation_required: Ask exactly as written: ${started.message}`;
+      }
+      return JSON.stringify({
+        success: started.answered === true,
+        message: `${started.message} The prior job was left as it was. Report the result without saying a replacement started.`,
+      });
     }
     if (pausedJob?.id === activeRun.id) pausedJob = undefined;
     return JSON.stringify({
@@ -934,14 +989,15 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       const runIds: VoiceDelivery["runIds"] = {};
       for (const domain of ["tv", "scheduled_task", "scene_routine", "home_assistant"] as const) runIds[domain] = getActiveRun(domain)?.id;
       if (target.gone && target.run) runIds[target.run.domain] = target.run.id;
-      const confirmationAnswer = classifyConfirmationAnswer(request.command);
-      if (confirmationAnswer !== "confirmed" && pendingConfirmation?.turn.conversationId === conversationId) {
-        pendingConfirmation = undefined;
-      }
+      const asked = pendingConfirmation?.turn.conversationId === conversationId ? pendingConfirmation : undefined;
+      const confirmationAnswer = classifyConfirmationAnswer(request.command, asked?.singleAction);
+      if (confirmationAnswer !== "confirmed" && asked) pendingConfirmation = undefined;
       const delivery: VoiceDelivery = {
         session: ws,
         conversationId,
+        signal: request.signal,
         confirmationAnswer,
+        hadPendingConfirmation: asked !== undefined,
         requiresActionConfirmation: needsActionConfirmation(request.command),
         run: target.run,
         runIds,
