@@ -241,12 +241,12 @@ test("missing token usage remains unknown instead of turning into a fabricated z
   assert.deepEqual(result.usage, { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined });
 });
 
-test("iteration cap stops before executing the last pending tool and does not claim completion", async (t) => {
+test("iteration cap executes the last pending tool without claiming completion", async (t) => {
   const { SCHEDULED_TASK_AGENT_MAX_ITERATIONS: cap } = await import("../src/agents/scheduled-task/constants");
   const requests = script(t, Array.from({ length: cap }, () => ({ name: "list_scheduled_tasks", args: {} })));
   const result = await (await loadAdapter()).execute(fixture("query-today"), new AbortController().signal);
   assert.equal(requests.length, cap);
-  assert.equal(result.evidence.filter(item => item.kind === "tool").length, cap - 1);
+  assert.equal(result.evidence.filter(item => item.kind === "tool").length, cap);
   assert.match(result.finalResponse, /iteration limit reached without completion/);
   assert.equal(result.taskAssertion, false);
   assert.equal(result.usage?.inputTokens, cap * 10);

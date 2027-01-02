@@ -17,6 +17,8 @@ Both modes are in scope and must remain distinguishable in execution, reports, a
 
 Simulated evals check orchestration in a controlled environment. Recorded-run evals assess completed real runs end to end, from the original request through intermediate objectives, recovery, and the task outcome supported by retained evidence. End-to-end assessment does not authorize new live-device execution, and incomplete retained evidence must remain distinguishable from task failure.
 
+The simulated TV and scheduling loops count model responses against their iteration budget. Tools requested on the final allowed response are validated and executed against the fixture before stopping; no further model response is requested. Those effects and failures remain in the tool trace and evidence. Reaching the limit still records `iteration_limit`, without an explicit completion claim. Adapter versions separate these boundary semantics from older runs.
+
 Spending limits are deferred by user choice. The runner, dashboard at `/dashboards/evals`, and backend-host scheduler are implemented. `OFFLINE_EVAL_ENABLED=false` disables daily scheduling; it is enabled by default when the backend starts.
 
 ### Agreed recorded-run scheduling direction

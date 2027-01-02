@@ -97,7 +97,7 @@ test("shared offline loop retains TV iteration-cap ordering for pending tools an
     import("../src/evals/tv/adapter"), import("../src/agents/tv/constants"),
   ]);
   const adapter = await createTvAdapter();
-  await t.test("pending tool at cap is not executed", async (subtest) => {
+  await t.test("pending tool at cap is executed without another model request", async (subtest) => {
     let calls = 0;
     subtest.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
       readModelRequest(input, init);
@@ -106,13 +106,13 @@ test("shared offline loop retains TV iteration-cap ordering for pending tools an
     });
     const result = await adapter.execute(adapter.scenarios[0], new AbortController().signal);
     assert.equal(calls, cap);
-    assert.equal(result.evidence.filter(event => event.kind === "tool").length, cap - 1);
+    assert.equal(result.evidence.filter(event => event.kind === "tool").length, cap);
     assert.match(result.finalResponse, /iteration limit reached without completion/);
     assert.equal(JSON.parse(result.evidence.at(-1)!.text).stoppedAtIterationLimit, true);
     assert.equal(result.taskAssertion, true, "Existing TV semantics keep already-satisfied device state independent of loop termination");
     assert.equal(result.metrics?.toolCalls, cap);
-    assert.equal(result.metrics?.toolExecutions, cap - 1);
-    assert.equal(result.metrics?.unexecutedToolCalls, 1);
+    assert.equal(result.metrics?.toolExecutions, cap);
+    assert.equal(result.metrics?.unexecutedToolCalls, 0);
     assert.equal(result.metrics?.stopReason, "iteration_limit");
   });
   await t.test("completion at cap is returned even when further research would otherwise be required", async (subtest) => {

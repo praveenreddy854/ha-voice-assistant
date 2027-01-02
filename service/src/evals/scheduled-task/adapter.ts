@@ -37,7 +37,7 @@ export async function createScheduledTaskAdapter(modelOverride?: string): Promis
   });
 
   return {
-    id: "scheduled_task", version: "scheduled-task-simulator-2", scenarios: scheduledTaskScenarios, model, promptVersion,
+    id: "scheduled_task", version: "scheduled-task-simulator-3", scenarios: scheduledTaskScenarios, model, promptVersion,
     async execute(input: Scenario, signal: AbortSignal): Promise<Assessment> {
       const scenario = input as Scenario<ScheduledTaskState>;
       const environment = new ScheduledTaskEnvironment(scenario, {
