@@ -1220,3 +1220,56 @@ test("a spoken scene phrase reaches the SceneRoutineAgent and asks before protec
   assert.match(spoken, /Home Assistant accepted scene\.movie/);
   assert.doesNotMatch(spoken, /exactly "Done/);
 });
+
+test("a voice answer cannot approve an identical question asked after the turn started", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reviewOlderJob = Promise.withResolvers<void>();
+  const olderJobAsked = Promise.withResolvers<void>();
+  let attempts = 0;
+  let requestsSent = 0;
+  let affirmativeTurns = 0;
+  const prompt = "Good night";
+  const fixture = proxyFixture(async (request, _instructions, _tools, execute) => {
+    const confirmed = request.command === "Yes";
+    if (confirmed && ++affirmativeTurns === 1) {
+      reviewOlderJob.resolve();
+      await olderJobAsked.promise;
+    }
+    return execute("execute_home_assistant_command", { command: prompt, confirmed });
+  }, {
+    startActiveRun: (job: Message) => {
+      const run = { id: `job-${attempts}`, prompt: job.prompt };
+      job.execute(run).then((result: unknown) => job.onComplete(result, run), (error: Error) => job.onError(error.message, run));
+      return { jobId: run.id };
+    },
+  }, {
+    executeHomeAssistantCapability: async (_prompt: string, { authorize }: Message) => {
+      const first = ++attempts === 1;
+      if (first) await reviewOlderJob.promise;
+      const refusal = await authorize([{ key: "script.good_night", description: "run the Good Night script", needsConfirmation: true }]);
+      if (first) olderJobAsked.resolve();
+      if (refusal) return { success: false, message: refusal };
+      requestsSent++;
+      return { success: true, message: "Home Assistant accepted the request." };
+    },
+  });
+  t.after(() => {
+    reviewOlderJob.resolve();
+    cleanup(fixture);
+  });
+  fixture.client.receive({ type: "input_start" });
+  const say = async (text: string) => {
+    fixture.client.receive({ type: "user_text", text });
+    t.mock.timers.tick(800);
+    for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  await say(prompt);
+  assert.equal(attempts, 1);
+  await say("Yes");
+  assert.equal(attempts, 2);
+  assert.equal(requestsSent, 0);
+  assert.ok(fixture.azure.sent.some((event) => /Please confirm: should I run the Good Night script/.test(event.content)));
+  await say("Yes");
+  assert.equal(attempts, 3);
+  assert.equal(requestsSent, 1);
+});

@@ -60,7 +60,7 @@ const ROUTINE_MEMBER = /^(?:light|media_player|fan|climate|humidifier)\.|^switch
 // These services run configuration whose effects the service cannot see.
 const OPAQUE_SERVICES = new Set(["script", "scene", "shell_command", "rest_command", "python_script", "mqtt"]);
 const WINDOW_COVERING = /\b(?:blinds?|curtains?|shades?|shutters?|awnings?|drapes?)\b/;
-const OPENER_NAME = /\b(?:garage|door|gate|door lock)(?: (?:opener|relay|release))?(?: (?:switch|#?[0-9]+))*$/;
+const OPENER_NAME = /\b(?:garage|door|gate|door lock)(?: (?:open|unlock|opener|relay|release))?(?: (?:switch|button|#?[0-9]+))*$/;
 
 function isEntryOpener(entityId: string, state?: HassState): boolean {
   const objectId = entityId.split(".")[1] ?? "";

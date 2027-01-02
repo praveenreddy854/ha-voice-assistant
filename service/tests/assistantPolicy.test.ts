@@ -79,13 +79,14 @@ test("entry opener suffixes require confirmation for direct actions and scene me
     state: "unknown",
     attributes: { entity_id: ["switch.relay_1"] },
   };
-  for (const friendly_name of ["Garage Door Opener 2", "Garage Door Opener Switch", "Garage-Door Opener Switch #2"]) {
+  for (const friendly_name of ["Garage Door Opener 2", "Garage Door Opener Switch", "Garage-Door Opener Switch #2", "Gate Open", "Front Door Unlock Button 2"]) {
     const relay = { entity_id: "switch.relay_1", state: "off", attributes: { friendly_name } };
     const states = new Map([[relay.entity_id, relay]]);
     assert.equal(reviewHAAction({ url_path: "switch/turn_on", entity_id: relay.entity_id }, relay).needsConfirmation, true);
     assert.equal(reviewHAAction({ url_path: "scene/turn_on", entity_id: scene.entity_id }, scene, states).needsConfirmation, true);
   }
   assert.equal(reviewHAAction({ url_path: "switch/turn_on", entity_id: "switch.garage_door_opener_switch_2" }).needsConfirmation, true);
+  assert.equal(reviewHAAction({ url_path: "button/press", entity_id: "button.garage_door_open" }).needsConfirmation, true);
   const lightRelay = { entity_id: "switch.relay_1", state: "off", attributes: { friendly_name: "Front Door Light" } };
   assert.equal(reviewHAAction({ url_path: "switch/turn_on", entity_id: lightRelay.entity_id }, lightRelay).needsConfirmation, false);
   assert.equal(reviewHAAction({

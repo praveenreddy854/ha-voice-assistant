@@ -54,12 +54,20 @@ let azureReady = false;
 let activeClientWs: WebSocket | null = null;
 let fullTranscript = "";
 let pendingFollowUp = false;
+interface PendingVoiceConfirmation {
+  key: string;
+  expiresAt: number;
+  conversationId: string;
+  singleAction?: string;
+  replacementKey?: string;
+}
+
 interface VoiceDelivery {
   session: WebSocket;
   conversationId: string;
   signal: AbortSignal;
   confirmationAnswer: ReturnType<typeof classifyConfirmationAnswer>;
-  hadPendingConfirmation: boolean;
+  pendingConfirmation?: PendingVoiceConfirmation;
   requiresActionConfirmation: boolean;
   // The job this request refers to, and every job it may affect.
   run: ActiveRunSnapshot | null;
@@ -327,23 +335,17 @@ function trackVoiceJob(domain: ActiveRunDomain, prompt: string, preparingReplace
 
 // A later turn can approve the exact resolved plan once, after an explicit yes.
 const CONFIRMATION_TTL_MS = 2 * 60_000;
-let pendingConfirmation: {
-  key: string;
-  expiresAt: number;
-  turn: VoiceDelivery;
-  singleAction?: string;
-  replacementKey?: string;
-} | undefined;
+let pendingConfirmation: PendingVoiceConfirmation | undefined;
 function voiceAuthorizer(confirmed: boolean, prompt: string, replacementKey?: string): HAAuthorizer {
   const turn = voiceDelivery.getStore();
   return async (actions) => {
     const asked = pendingConfirmation;
-    const answering = confirmed && turn?.confirmationAnswer === "confirmed" && asked &&
-      asked.turn !== turn && asked.turn.conversationId === turn.conversationId;
-    const retry = turn?.hadPendingConfirmation && (confirmed || turn.confirmationAnswer === "confirmed");
+    const answering = confirmed && turn?.confirmationAnswer === "confirmed" &&
+      asked !== undefined && asked === turn.pendingConfirmation;
+    const retry = turn?.confirmationAnswer === "confirmed" || (confirmed && turn?.pendingConfirmation !== undefined);
     const request = confirmationRequest(
       actions,
-      answering || retry || needsActionConfirmation(prompt) || turn?.requiresActionConfirmation
+      retry || needsActionConfirmation(prompt) || turn?.requiresActionConfirmation
     );
     if (!request) return undefined;
     if (answering) {
@@ -355,7 +357,7 @@ function voiceAuthorizer(confirmed: boolean, prompt: string, replacementKey?: st
     if (turn) pendingConfirmation = {
       key: request.key,
       expiresAt: Date.now() + CONFIRMATION_TTL_MS,
-      turn,
+      conversationId: turn.conversationId,
       singleAction: actions.length === 1 ? actions[0].description : undefined,
       replacementKey,
     };
@@ -989,7 +991,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
       const runIds: VoiceDelivery["runIds"] = {};
       for (const domain of ["tv", "scheduled_task", "scene_routine", "home_assistant"] as const) runIds[domain] = getActiveRun(domain)?.id;
       if (target.gone && target.run) runIds[target.run.domain] = target.run.id;
-      const asked = pendingConfirmation?.turn.conversationId === conversationId ? pendingConfirmation : undefined;
+      const asked = pendingConfirmation?.conversationId === conversationId ? pendingConfirmation : undefined;
       const confirmationAnswer = classifyConfirmationAnswer(request.command, asked?.singleAction);
       if (confirmationAnswer !== "confirmed" && asked) pendingConfirmation = undefined;
       const delivery: VoiceDelivery = {
@@ -997,7 +999,7 @@ function connectAzure({ hostname, apiKey }: ReturnType<typeof foundryConnectionF
         conversationId,
         signal: request.signal,
         confirmationAnswer,
-        hadPendingConfirmation: asked !== undefined,
+        pendingConfirmation: asked,
         requiresActionConfirmation: needsActionConfirmation(request.command),
         run: target.run,
         runIds,
