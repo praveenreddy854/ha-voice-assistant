@@ -119,11 +119,12 @@ function stepsConflict(a: StepGrade[], b: StepGrade[]): boolean {
     if (!right.length) continue;
     if (!left.some(step => agreesWith(step, right))) return true;
 
-    // Repeated objectives may refer to different occurrences. They need their own evidence match.
-    if (left.length === 1 && right.length === 1) {
-      matched.add(left[0]);
-      matched.add(right[0]);
-    }
+    // Pair unique cited objectives only after preserving existing evidence matches.
+    if (left.length !== 1 || right.length !== 1) continue;
+    const [first] = left, [second] = right;
+    if (!first.evidenceIds.length || !second.evidenceIds.length || matched.has(first) || matched.has(second)) continue;
+    matched.add(first);
+    matched.add(second);
   }
 
   const unmatched = (steps: StepGrade[]) => steps.filter(step => !matched.has(step) && step.verdict !== "pass");
