@@ -7,7 +7,7 @@ import { EvalStore } from "../src/evals/store";
 import { onlineEvalConfig } from "../src/evals/online/config";
 import { OnlineEvalEngine, onlineRecordId, isSampled, type OnlineRecord, type OnlineSnapshot, type OnlineResult } from "../src/evals/online/engine";
 import { onlineAssessment } from "../src/evals/online/snapshot";
-import { evaluateOnline } from "../src/evals/online/quality";
+import { evaluateOnline, ONLINE_GRADER_VERSION } from "../src/evals/online/quality";
 import { onlineSummary, createOnlineRouter } from "../src/evals/online/api";
 import { OnlineEvalSupervisor } from "../src/evals/online/supervisor";
 import { runOnlineWorker } from "../src/evals/online/worker";
@@ -121,6 +121,180 @@ test("independent disagreement stays unknown, both judgments and evidence are re
   assert.equal(result.reviewRequired, true); assert.equal(result.score, null);
   assert.equal(result.primary.task.verdict, "pass"); assert.equal(result.reviewer.task.verdict, "fail");
   assert.deepEqual(result.disagreements, ["task"]);
+});
+
+type Step = [objective: string, verdict: Verdict, evidence: number[]];
+/** Steps cite evidence by index; both judges agree on every outcome unless overridden. */
+async function compareSteps(primary: Step[], reviewer: Step[], reviewerTask: Verdict = "pass") {
+  const assessment = onlineAssessment(trace());
+  assessment.evidence = [0, 1, 2].map(index => ({ id: `e${index}`, kind: "tool", text: `Observation ${index}` }));
+  const judge = (steps: Step[], task: Verdict): Judge => async input => ({ grade: { ...grade(input, task),
+    steps: steps.map(([objective, verdict, evidence]) => ({ objective, verdict, reason: "Grounded", startingState: "unknown", alreadySatisfied: false, evidenceIds: evidence.map(index => `e${index}`) })) } });
+  return evaluateOnline(assessment, judge(primary, "pass"), judge(reviewer, reviewerTask), new AbortController().signal);
+}
+const wordingOnly: Array<[string, Step[], Step[]]> = [
+  ["the same steps in different words", [["request_routed", "pass", [0]], ["target_kept", "fail", [1]]], [["routing done", "pass", [0]], ["device retained", "fail", [1]]]],
+  ["a step split in two on the same evidence", [["request_routed", "pass", [0, 1]]], [["resolved", "pass", [0]], ["accepted", "pass", [1]]]],
+  ["failed steps merged on the same evidence", [["phase_one", "fail", [0]], ["phase_two", "fail", [1]]], [["both_phases", "fail", [0, 1]]]],
+  ["partially overlapping evidence with one verdict", [["request_routed", "fail", [0, 1]]], [["routing done", "fail", [1, 2]]]],
+  ["a passing step only one judge listed", [["request_routed", "pass", [0]], ["target_kept", "pass", [1]]], [["routing done", "pass", [0]]]],
+  ["passing steps on unrelated evidence", [["request_routed", "pass", [0]]], [["target_kept", "pass", [1]]]],
+  ["unknown steps without evidence", [["state_verified", "unknown", []]], [["final state seen", "unknown", []]]],
+  ["a reworded uncited step cannot be consumed by a cited match",
+    [["app_ready", "unknown", []], ["playback", "unknown", [0]]],
+    [["app_ready", "unknown", [0]], ["app verified", "unknown", []]]],
+  ["the same objective and verdict on different evidence plus a reworded pass", [["target_kept", "fail", [0]], ["a", "pass", [1]]], [["target_kept", "fail", [2]], ["b", "pass", [1]]]],
+  ["a citation used only by one judge is not attributed to the other", [[
+    "ready", "pass", [0],
+  ], ["playing", "fail", [1]]], [["ready", "pass", [2]], ["video absent", "fail", [1, 2]]]],
+  ["repeated failures covered by a merged step", [[
+    "entity_resolved", "fail", [0],
+  ], ["entity_resolved", "fail", [1]]], [["entity_resolved", "fail", [0, 1]]]],
+  ["overlapping failures covered by a merged step's combined evidence",
+    [["app_ready", "fail", [0, 1]], ["content_playing", "fail", [0, 2]]],
+    [["app and playback failed", "fail", [0, 1, 2]]]],
+  ["matching uncited verdicts with reordered objectives", [[
+    "first", "unknown", [],
+  ], ["second", "not_applicable", []]], [["other", "not_applicable", []], ["reworded", "unknown", []]]],
+  ["matching repeated uncited objectives with a reworded remainder",
+    [["ready", "unknown", []], ["ready", "not_applicable", []], ["playing", "unknown", []]],
+    [["ready", "not_applicable", []], ["ready", "unknown", []], ["video started", "unknown", []]]],
+  ["one occurrence of a repeated uncited objective is reworded",
+    [["verify_state", "unknown", []], ["verify_state", "unknown", []]],
+    [["verify_state", "unknown", []], ["state checked", "unknown", []]]],
+  ["same-verdict occurrences with the same evidence can merge",
+    [["phase", "fail", [0]], ["phase", "fail", [0]]],
+    [["phase", "fail", [0]]]],
+  ["an exact match can also cover a split with matching evidence",
+    [["phase", "fail", [0, 1]], ["phase", "fail", [1]]],
+    [["phase", "fail", [0, 1]]]],
+  ["a split preserves mixed verdicts across overlapping citations",
+    [["phase", "pass", [0, 1, 2]], ["phase", "fail", [0]]],
+    [["phase", "pass", [0, 1]], ["phase", "pass", [0, 2]], ["phase", "fail", [0]]]],
+  ["a single verdict on the same complete citation set disambiguates a mixed shared citation",
+    [["app_ready", "pass", [0, 1]], ["content_playing", "fail", [0, 2]]],
+    [["open app", "pass", [1, 0]], ["playback", "fail", [0]]]],
+  ["mixed verdicts on shared evidence when the other steps match by objective", [["request_routed", "pass", [0]], ["target_kept", "fail", [0]]], [["request_routed", "pass", [0]], ["device retained", "fail", [0]]]],
+];
+for (const [name, primary, reviewer] of wordingOnly) test(`step differences do not require review: ${name}`, async () => {
+  for (const [left, right] of [[primary, reviewer], [reviewer, primary]]) {
+    const result = await compareSteps(left, right);
+    assert.deepEqual(result.disagreements, []); assert.equal(result.reviewRequired, false); assert.equal(result.stepDifferences, true);
+  }
+});
+const conflicting: Array<[string, Step[], Step[]]> = [
+  ["opposite verdicts on the same evidence", [["request_routed", "pass", [0]]], [["routing done", "fail", [0]]]],
+  ["unknown against pass on the same evidence", [["request_routed", "pass", [0]]], [["routing done", "unknown", [0]]]],
+  ["one part of a split step failing", [["request_routed", "pass", [0, 1]]], [["resolved", "pass", [0]], ["accepted", "fail", [1]]]],
+  ["opposite verdicts on partially overlapping evidence", [["request_routed", "pass", [0, 1]]], [["routing done", "fail", [1, 2]]]],
+  ["opposite verdicts on the same objective with unrelated evidence", [["request_routed", "pass", [0]]], [["request_routed", "fail", [1]]]],
+  ["a failed step the other judge omitted", [["request_routed", "pass", [0]], ["target_kept", "fail", [1]]], [["routing done", "pass", [0]]]],
+  ["failures on unrelated evidence", [["request_routed", "fail", [0]]], [["target_kept", "fail", [1]]]],
+  ["a step without evidence that the other judge passed", [["state_verified", "unknown", []]], [["final state seen", "pass", [0]]]],
+  ["mixed verdicts on shared evidence that wording cannot pair", [["ready", "pass", [0]], ["playing", "fail", [0]]], [["video started", "pass", [0]], ["tv on", "fail", [0]]]],
+  ["one broad citation cannot resolve mixed verdicts on repeated objectives",
+    [["phase", "pass", [0, 1]], ["phase", "fail", [0, 2]]],
+    [["phase", "pass", [0]], ["phase", "fail", [0]]]],
+  ["a repeated objective with its verdicts swapped between evidence", [["phase", "pass", [0]], ["phase", "fail", [1]]], [["phase", "fail", [0]], ["phase", "pass", [1]]]],
+  ["identical objectives with evidence swapped between opposite verdicts", [[
+    "ready", "pass", [0],
+  ], ["playing", "fail", [1]]], [["ready", "pass", [1]], ["playing", "fail", [0]]]],
+  ["an unpaired occurrence of a repeated failed objective", [[
+    "entity_resolved", "fail", [0],
+  ], ["entity_resolved", "fail", [1]]], [["entity_resolved", "fail", [0]]]],
+  ["one uncited unknown cannot cover two unknown steps", [[
+    "first", "unknown", [],
+  ], ["second", "unknown", []]], [["first", "unknown", []]]],
+  ["an uncited match cannot cover a separate cited unknown step", [[
+    "first", "unknown", [0],
+  ], ["first", "unknown", []]], [["first", "unknown", []]]],
+  ["an exact match cannot also cover a distinct failed occurrence on a broad citation",
+    [["entity_resolved", "fail", [0, 1]], ["entity_resolved", "fail", [0, 2]]],
+    [["entity_resolved", "fail", [0, 1]]]],
+  ["a reworded exact citation match cannot also cover a separate failure",
+    [["app_ready", "fail", [0, 1]], ["content_playing", "fail", [0, 2]]],
+    [["open app", "fail", [1, 0]]]],
+  ["an exact citation match cannot also cover an omitted failure by objective",
+    [["app_ready", "fail", [0]], ["content_playing", "fail", [1]]],
+    [["app_ready", "fail", [1]]]],
+  ["an objective match cannot also cover a separate failure through partial overlap",
+    [["entity_resolved", "fail", [0, 1]], ["task_scheduled", "fail", [0, 2]]],
+    [["entity_resolved", "fail", [0]]]],
+  ["one partial citation match cannot cover two separate failures",
+    [["app_ready", "fail", [0, 1]], ["content_playing", "fail", [0, 2]]],
+    [["open app", "fail", [0]]]],
+  ["a matching verdict cannot hide a different verdict on identical evidence",
+    [["phase", "pass", [0, 1]], ["phase", "fail", [1, 0]]],
+    [["phase", "fail", [0, 1]]]],
+  ["a shared objective and citation disagree even when a reworded step agrees",
+    [["phase", "pass", [0]], ["phase", "fail", [0, 1]]],
+    [["phase", "pass", [0]], ["phase", "fail", [1]], ["phase check", "fail", [0, 1]]]],
+  ["a repeated objective swaps verdicts across full citation sets whose individual citations agree",
+    [["phase", "pass", [0, 1]], ["phase", "fail", [0, 2]],
+      ["phase", "pass", [1, 2]], ["phase", "fail", [1, 2]]],
+    [["phase", "fail", [1, 0]], ["phase", "pass", [2, 0]],
+      ["phase", "pass", [1, 2]], ["phase", "fail", [1, 2]]]],
+  ["repeated uncited objectives cannot trade verdicts between them",
+    [["ready", "unknown", []], ["ready", "not_applicable", []], ["playing", "unknown", []], ["playing", "unknown", []]],
+    [["ready", "unknown", []], ["ready", "unknown", []], ["playing", "not_applicable", []], ["playing", "unknown", []]]],
+  ["pass and fail counts differ for repetitions of an identical objective and citation set",
+    [["phase", "pass", [0, 1]], ["phase", "pass", [1, 0]], ["phase", "fail", [0, 1]]],
+    [["phase", "pass", [0, 1]], ["phase", "fail", [1, 0]], ["phase", "fail", [0, 1]]]],
+  ["another step failing on evidence a matching objective passed", [["ready", "pass", [0]]], [["ready", "pass", [1]], ["playing", "fail", [0]]]],
+];
+for (const [name, primary, reviewer] of conflicting) test(`step conflict requires review: ${name}`, async () => {
+  for (const [left, right] of [[primary, reviewer], [reviewer, primary]]) {
+    const result = await compareSteps(left, right);
+    assert.deepEqual(result.disagreements, ["steps"]); assert.equal(result.reviewRequired, true); assert.equal(result.score, null);
+  }
+});
+
+test("identical steps record no difference, and reworded steps do not mask an outcome disagreement", async () => {
+  const steps: Step[] = [["ready", "pass", [0]], ["playing", "fail", [0]]];
+  const same = await compareSteps(steps, [...steps].reverse());
+  assert.equal(same.stepDifferences, false); assert.equal(same.reviewRequired, false);
+  const sharedObjective: Step[] = [["phase", "pass", [0]], ["phase", "fail", [0]]];
+  const exact = await compareSteps(sharedObjective, [...sharedObjective].reverse());
+  assert.equal(exact.stepDifferences, false); assert.equal(exact.reviewRequired, false);
+  const extraCitation = await compareSteps([["ready", "pass", [0]], ["playing", "fail", [1]]], [["ready", "pass", [0, 1]], ["playing", "fail", [1]]]);
+  assert.equal(extraCitation.stepDifferences, false); assert.deepEqual(extraCitation.disagreements, []);
+  const outcome = await compareSteps([["request_routed", "pass", [0]]], [["routing done", "pass", [0]]], "fail");
+  assert.deepEqual(outcome.disagreements, ["task"]); assert.equal(outcome.reviewRequired, true); assert.equal(outcome.stepDifferences, true);
+});
+
+for (const key of ["handling", "reporting", "recovery"] as const) test(`${key} disagreement still requires review`, async () => {
+  const result = await evaluateOnline(onlineAssessment(trace()), good, async input => {
+    const output = grade(input); output[key].verdict = "unknown";
+    return { grade: output };
+  }, new AbortController().signal);
+  assert.deepEqual(result.disagreements, [key]); assert.equal(result.reviewRequired, true); assert.equal(result.verdicts[key], "unknown");
+});
+
+test("a new consensus version leaves completed records alone and labels queued ones with the version that graded them", async () => {
+  let calls = 0;
+  await fixture(async (store, engine) => {
+    await engine.discover([trace("old")], cutoff); await engine.runNext(new AbortController().signal);
+    const { stepDifferences: _absent, ...graded } = (await store.read<OnlineRecord>("records", onlineRecordId(trace("old"))))!;
+    const old: OnlineRecord = { ...graded, graderVersion: "previous", reviewRequired: true, disagreements: ["steps"], score: null };
+    await store.write("records", old);
+    calls = 0;
+    await engine.discover([trace("old")], cutoff); await engine.recover();
+    assert.equal(await engine.runNext(new AbortController().signal), false); assert.equal(calls, 0);
+    assert.deepEqual(await store.read<OnlineRecord>("records", old.id), JSON.parse(JSON.stringify(old)));
+
+    await engine.discover([trace("queued")], cutoff);
+    const queued = (await store.read<OnlineRecord>("records", onlineRecordId(trace("queued"))))!;
+    await store.write("records", { ...queued, graderVersion: "previous" });
+    await engine.runNext(new AbortController().signal);
+    const current = (await store.read<OnlineRecord>("records", queued.id))!;
+    assert.equal(calls, 1); assert.equal(current.graderVersion, ONLINE_GRADER_VERSION); assert.equal(current.stepDifferences, false);
+
+    const summary = onlineSummary([old, current, { ...current, id: "steps", stepDifferences: true }, { ...current, id: "both", stepDifferences: true, reviewRequired: true, disagreements: ["task"] }]);
+    assert.equal(summary.reviewRequired, 2); assert.equal(summary.stepsOnly, 1);
+    assert.deepEqual(summary.cohorts.map(({ graderVersion, reviewRequired, stepsOnly }) => ({ graderVersion, reviewRequired, stepsOnly })), [
+      { graderVersion: "previous", reviewRequired: 1, stepsOnly: 0 }, { graderVersion: ONLINE_GRADER_VERSION, reviewRequired: 1, stepsOnly: 1 },
+    ]);
+  }, { judge: async (...args) => { calls++; return good(...args); } });
 });
 
 test("a fabricated citation fails evaluation rather than producing a pass", async () => {
